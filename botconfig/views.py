@@ -5,13 +5,13 @@ from rest_framework.views import APIView
 from community.models import Community
 
 from .models import MinecraftRealm
-from .permissions import IsVerifyBot
+from .permissions import IsConfigBot
 from .serializers import MinecraftRealmSerializer
 
 
 class BotConfigView(APIView):
     """
-    Every runtime config section the Vice Verify Bot reads, for one community.
+    Every runtime config section the bots read (today ViceCraft Bot), for one community.
 
     Contract: changes are additive. The bot ignores keys it does not know, and
     reads a missing or null key as "no config for that feature".
@@ -20,7 +20,7 @@ class BotConfigView(APIView):
     # Set explicitly: production has no default permission class, so a view that
     # leaves these unset is open to anyone.
     authentication_classes = []
-    permission_classes = [IsVerifyBot]
+    permission_classes = [IsConfigBot]
 
     def get(self, request):
         community = request.query_params.get('community', '')

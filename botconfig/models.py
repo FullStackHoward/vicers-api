@@ -1,5 +1,8 @@
 """
-Config the Vice Verify Bot reads at runtime instead of from its `.env`.
+Config the Vice bots read at runtime instead of from their `.env`.
+
+Today only ViceCraft Bot (vicecraft-bot repo) reads it, for the Minecraft Realm
+post. That post moved there from the Vice Verify Bot on 2026-12-03.
 
 What belongs here: values an admin changes while the bot runs (channel ids,
 links, copy, schedules). What never belongs here: secrets and credentials, the
