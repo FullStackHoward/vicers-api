@@ -17,6 +17,10 @@ class ApplicationSettingsAdmin(admin.ModelAdmin):
             'description': 'In Discord, turn on Developer Mode, right-click the channel, Copy Channel ID.',
             'fields': ['waiting_room_channel_id', 'apply_channel_id', 'forum_channel_id', 'staff_log_channel_id'],
         }),
+        ('Discord roles', {
+            'description': 'In Discord, open Server Settings, Roles, right-click the role, Copy Role ID.',
+            'fields': ['verified_role_id', 'staff_role_ids'],
+        }),
         ('Timing', {
             'fields': ['reminder_hours', 'kick_hours', 'staff_reminder_hours', 'post_removal_days',
                        'account_age_flag_days'],

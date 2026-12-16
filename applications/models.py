@@ -20,7 +20,7 @@ from django.utils import timezone
 from botconfig.models import https_only, snowflake
 from community.models import Community
 
-from . import conditions
+from . import conditions, conf
 from .answers import clean_text
 
 # Discord shows each answer as an embed field: 1024 characters, with a 256 character name.
@@ -29,6 +29,11 @@ MAX_ANSWER_LENGTH = 1000
 question_key = RegexValidator(
     regex=r'^[a-z][a-z0-9_]*$',
     message='Use lowercase letters, numbers and underscores, starting with a letter.',
+)
+
+role_ids = RegexValidator(
+    regex=r'^\d{17,20}( *, *\d{17,20})*$',
+    message='Use Discord role ids, separated by commas.',
 )
 
 
@@ -81,6 +86,15 @@ class ApplicationSettings(models.Model):
     )
     staff_log_channel_id = models.CharField(max_length=20, blank=True, validators=[snowflake])
 
+    verified_role_id = models.CharField(
+        max_length=20, blank=True, validators=[snowflake],
+        help_text='The role accepted members have. It tells the website who does not need to apply.',
+    )
+    staff_role_ids = models.CharField(
+        max_length=200, blank=True, validators=[role_ids],
+        help_text='Staff do not need to apply either. Separate several ids with commas.',
+    )
+
     account_age_flag_days = models.PositiveSmallIntegerField(
         default=30, help_text='Flag Discord accounts newer than this many days. 0 turns the flag off.',
     )
@@ -113,13 +127,28 @@ class ApplicationSettings(models.Model):
     def for_community(cls, community):
         return cls.objects.get(community=community)
 
+    def active_questions(self):
+        return Question.objects.filter(community=self.community, active=True)
+
+    @property
+    def accepting(self):
+        return self.intake_open and self.active_questions().exists()
+
+    @property
+    def accepted_roles(self):
+        staff = (role.strip() for role in self.staff_role_ids.split(','))
+        return {role for role in [self.verified_role_id, *staff] if role}
+
     def clean(self):
         errors = {}
         if self.intake_open:
-            needed = ['apply_url', 'rules_url', 'discord_url']
+            needed = ['apply_url', 'rules_url', 'discord_url', 'verified_role_id']
             self._require(errors, 'intake_open', needed)
-            if not Question.objects.filter(community=self.community, active=True).exists():
+            if not self.active_questions().exists():
                 errors.setdefault('intake_open', []).append('There are no active questions yet.')
+            if not conf.sign_in_ready():
+                errors.setdefault('intake_open', []).append(
+                    'Discord sign-in is not set up on the server yet. See applications/README.md.')
         if self.reminders_on:
             self._require(errors, 'reminders_on', ['apply_url', 'apply_channel_id'])
             if not self.intake_open:

@@ -80,12 +80,13 @@ CORS_ALLOWED_ORIGINS = [
     "https://vicecreators.com",
 ]
 
-# The arcade page signs its calls with an X-Arcade-Identity header. A header
-# that is not on this list fails the browser's preflight, and the request is
-# never sent, so the default list plus that one.
+# The arcade page signs its calls with an X-Arcade-Identity header and the
+# application pages with X-Applicant-Identity. A header that is not on this list
+# fails the browser's preflight, and the request is never sent, so the default
+# list plus those two.
 from corsheaders.defaults import default_headers  # noqa: E402
 
-CORS_ALLOW_HEADERS = (*default_headers, 'x-arcade-identity')
+CORS_ALLOW_HEADERS = (*default_headers, 'x-arcade-identity', 'x-applicant-identity')
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'

@@ -1,4 +1,6 @@
+import os
 from importlib import import_module
+from unittest import mock
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
@@ -12,13 +14,19 @@ from django.utils import timezone
 from applications.models import Application, ApplicationSettings, FlagRule, Question
 
 PERSON = '100000000000000000'
+SIGN_IN = {
+    'APPLICATIONS_CLIENT_ID': '1',
+    'APPLICATIONS_CLIENT_SECRET': 'not-a-real-secret',
+    'APPLICATIONS_SIGNING_KEY': 'not-a-real-key',
+}
 CHANNEL = '123456789012345678'
 
 
 def application(community='vicegamers', status='submitted', **fields):
     if status not in ('submitted', 'in_review', 'needs_info'):
         fields.setdefault('closed_at', timezone.now())
-    return Application.objects.create(community=community, discord_id=PERSON, status=status, **fields)
+    fields.setdefault('discord_id', PERSON)
+    return Application.objects.create(community=community, status=status, **fields)
 
 
 class SeedTests(TestCase):
@@ -44,6 +52,7 @@ class SeedTests(TestCase):
         self.assertEqual(Question.objects.get(community='vicegamers', key='consent').label, 'Edited')
 
 
+@mock.patch.dict(os.environ, SIGN_IN)
 class SettingsTests(TestCase):
     def setUp(self):
         self.row = ApplicationSettings.for_community('vicegamers')
@@ -57,13 +66,28 @@ class SettingsTests(TestCase):
 
     def fill(self):
         self.row.rules_url = self.row.discord_url = 'https://example.com/'
-        self.row.apply_channel_id = self.row.staff_log_channel_id = CHANNEL
+        self.row.apply_channel_id = self.row.staff_log_channel_id = self.row.verified_role_id = CHANNEL
 
     def test_switches_need_their_settings_first(self):
         self.row.intake_open = self.row.reminders_on = self.row.kicks_on = True
         self.assertEqual(self.errors(), {'intake_open', 'reminders_on', 'kicks_on'})
         self.fill()
         self.assertEqual(self.errors(), set())
+
+    def test_intake_needs_sign_in_on_the_server(self):
+        self.fill()
+        self.row.intake_open = True
+        self.assertEqual(self.errors(), set())
+        with mock.patch.dict(os.environ, {'APPLICATIONS_CLIENT_SECRET': ' '}):
+            self.assertEqual(self.errors(), {'intake_open'})
+
+    def test_staff_roles_are_a_list_of_ids(self):
+        for text in ['mods', f'{CHANNEL} {PERSON}', f'{CHANNEL},', '123']:
+            self.row.staff_role_ids = text
+            self.assertEqual(self.errors(), {'staff_role_ids'}, text)
+        self.row.staff_role_ids = f'{CHANNEL}, {PERSON}'
+        self.assertEqual(self.errors(), set())
+        self.assertEqual(self.row.accepted_roles, {CHANNEL, PERSON})
 
     def test_kicks_need_reminders_and_open_applications(self):
         self.fill()
