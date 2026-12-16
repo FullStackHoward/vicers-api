@@ -25,6 +25,7 @@ from community.models import Community
 
 from . import conf
 from .answers import CleanTextField
+from .flags import staff_flags_for
 from .models import MAX_ANSWER_LENGTH, Application, ApplicationSettings, ApplicationStatus, StaffQuestion
 from .views import ApplicationsView, Refused
 
@@ -307,7 +308,8 @@ class DecisionSerializer(serializers.Serializer):
 class DecisionView(ChangeView):
     """
     Approved or denied. Someone approved is accepted in both communities, so an application
-    they have open in the other one is closed too.
+    they have open in the other one is closed too. After a denial, the other community's
+    staff are told instead, and still decide for themselves.
     """
 
     serializer_class = DecisionSerializer
@@ -315,33 +317,59 @@ class DecisionView(ChangeView):
     def change(self, application, decision, decided_by, reason='', staff_note='', votes=None):
         if (application.status, application.decided_by) == (decision, decided_by):
             return False
-        self.require_open(application)
+        if not (decision == ApplicationStatus.APPROVED and self.waived_on_the_way(application)):
+            self.require_open(application)
+            application.closed_at = timezone.now()
         application.status = decision
         application.decided_by = decided_by
         application.decision_reason = reason
         application.staff_note = staff_note
         application.vote_snapshot = votes
-        application.closed_at = timezone.now()
         application.save(update_fields=[
             'status', 'decided_by', 'decision_reason', 'staff_note', 'vote_snapshot', 'closed_at', 'updated_at'])
+
+        # Locked already, with the rest of what this person sent.
+        others = Application.objects.open().filter(discord_id=application.discord_id)
         if decision == ApplicationStatus.APPROVED:
-            waive(application.discord_id, decided_by)
+            # Not one sent since, if this arrives late.
+            others.filter(created_at__lte=application.closed_at).update(
+                status=ApplicationStatus.WAIVED, decided_by=decided_by,
+                closed_at=application.closed_at, updated_at=timezone.now())
+        else:
+            for other in others.exclude(community=application.community):
+                other.staff_flags = staff_flags_for(other.community, other.discord_id)
+                other.save(update_fields=['staff_flags', 'updated_at'])
         return True
+
+    def waived_on_the_way(self, application):
+        """
+        Approving gives the role, and the bot waives anyone it sees with the role. If that
+        got here first, this is still the approval that let them in. A waive naming a staff
+        member was their doing, and stands.
+        """
+        return application.status == ApplicationStatus.WAIVED and not (application.decided_by or application.erased_at)
 
 
 class WaiveSerializer(serializers.Serializer):
     decided_by = DiscordIdField(required=False)
 
 
-class WaiveView(BotView):
+class WaiveView(ChangeView):
     """
-    This person got in without a decision on their application: staff verified them, or
+    This person got in without a decision on this application: staff verified them, or
     they were already accepted in the other community.
     """
 
-    def post(self, request, discord_id):
-        decided_by = self.read(WaiveSerializer).get('decided_by', '')
-        return Response({'closed': waive(discord_id, decided_by)})
+    serializer_class = WaiveSerializer
+
+    def change(self, application, decided_by=''):
+        if not application.is_open:
+            return False
+        application.status = ApplicationStatus.WAIVED
+        application.decided_by = decided_by
+        application.closed_at = timezone.now()
+        application.save(update_fields=['status', 'decided_by', 'closed_at', 'updated_at'])
+        return True
 
 
 def lock_person(discord_id):
@@ -351,11 +379,3 @@ def lock_person(discord_id):
     """
     theirs = Application.objects.select_for_update().filter(discord_id=discord_id).order_by('id')
     return {application.pk: application for application in theirs}
-
-
-@transaction.atomic
-def waive(discord_id, decided_by=''):
-    lock_person(discord_id)
-    now = timezone.now()
-    return Application.objects.open().filter(discord_id=discord_id).update(
-        status=ApplicationStatus.WAIVED, decided_by=decided_by, closed_at=now, updated_at=now)

@@ -60,9 +60,9 @@ class BotAccessTests(BotMixin, TestCase):
     def test_every_endpoint_needs_this_bots_secret(self):
         row = application()
         paths = [('vicegamers/applications/', None), (f'people/?discord_id={PERSON}', None),
-                 (f'people/{PERSON}/waive/', {}), ('questions/1/relayed/', {})]
+                 ('questions/1/relayed/', {})]
         paths += [(f'applications/{row.pk}/{name}/', {})
-                  for name in ('joined', 'posted', 'post-removed', 'ask', 'decide')]
+                  for name in ('joined', 'posted', 'post-removed', 'ask', 'decide', 'waive')]
         for path, body in paths:
             for secret in [None, '', 'nope', SECRET + 'x', SHARED, 'é']:
                 with self.subTest(path=path, secret=secret):
@@ -110,6 +110,25 @@ class ListTests(BotMixin, TestCase):
         self.assertEqual((one['flags'], one['staff_only_flags']), ([{'key': 'a'}], [{'key': 'denied_in_vicecreators'}]))
         self.assertNotIn('between us', str(one))
 
+    def test_gives_the_bot_everything_it_shows(self):
+        now = timezone.now()
+        answers = [{'key': 'a', 'label': 'Q', 'display': 'A'}]
+        row = application(status='denied', discord_username='someone', answers=answers, joined_at=now, decided_by=STAFF,
+                          decision_reason='No.', thread_id=THREAD, first_message_id=MESSAGE, thread_posted_at=now)
+        row.questions.create(request_id='a', text='?', asked_by=STAFF)
+        [one] = self.listed()
+        for name in ('submitted_at', 'joined_at', 'closed_at', 'posted_at'):
+            self.assertTrue(one.pop(name), name)
+        [question] = one.pop('questions')
+        self.assertTrue(question.pop('asked_at'))
+        self.assertEqual(question, {'id': row.questions.get().pk, 'text': '?', 'asked_by': STAFF, 'answer': '',
+                                    'answered_at': None, 'relayed_at': None})
+        self.assertEqual(one, {
+            'id': row.pk, 'community': 'vicegamers', 'discord_id': PERSON, 'username': 'someone', 'status': 'denied',
+            'open': False, 'answers': answers, 'flags': [], 'staff_only_flags': [], 'decided_by': STAFF, 'reason': 'No.',
+            'thread_id': THREAD, 'message_id': MESSAGE, 'post_removed_at': None, 'erased': False, 'post_should_go': False,
+        })
+
     def test_says_when_a_post_should_go(self):
         now = timezone.now()
         application(status='denied', thread_id=THREAD, closed_at=now - timedelta(days=6, hours=23))
@@ -151,6 +170,14 @@ class PeopleTests(BotMixin, TestCase):
         self.assertEqual(person['communities']['vicegamers']['last_closed']['id'], latest.pk)
         self.assertEqual(person['last_closed_at'], person['communities']['vicecreators']['last_closed']['closed_at'])
 
+    def test_someone_who_applied_again_has_applied(self):
+        application(status='denied')
+        row = application()
+        [person] = self.people(PERSON).json()['people']
+        self.assertTrue(person['has_open_application'])
+        self.assertEqual(person['communities']['vicegamers']['open']['id'], row.pk)
+        self.assertEqual(person['communities']['vicegamers']['last_closed']['status'], 'denied')
+
     def test_asking_badly_is_an_error_not_a_no(self):
         for ids in [[], ['abc'], [''], [PERSON] * 101]:
             with self.subTest(count=len(ids)):
@@ -174,6 +201,11 @@ class JoinAndPostTests(BotMixin, TestCase):
         self.assertEqual((body['status'], body['thread_id'], body['message_id']), ('in_review', THREAD, MESSAGE))
         self.assertTrue(row.thread_posted_at and row.joined_at)
         self.change(row, 'posted', POST, changed=False)
+
+    def test_posting_keeps_a_waiting_question(self):
+        row = application()
+        self.change(row, 'ask', QUESTION)
+        self.assertEqual(self.change(row, 'posted', POST)['status'], 'needs_info')
 
     def test_a_second_post_has_to_name_the_one_it_replaces(self):
         row = application()
@@ -226,8 +258,22 @@ class DecisionTests(BotMixin, TestCase):
         self.change(row, 'decide', self.DENIED)
         self.conflict(row, 'decide', self.APPROVED, 'already_closed')
         self.conflict(row, 'decide', {**self.DENIED, 'decided_by': OTHER_STAFF}, 'already_closed')
-        for status in ('withdrawn', 'waived'):
-            self.conflict(application(status=status), 'decide', self.APPROVED, 'already_closed')
+        self.conflict(application(status='withdrawn'), 'decide', self.APPROVED, 'already_closed')
+        self.conflict(application(status='waived'), 'decide', self.DENIED, 'already_closed')
+        self.conflict(application(status='waived', decided_by=STAFF), 'decide', self.APPROVED, 'already_closed')
+
+    def test_an_approval_overtaken_by_a_waive_is_still_the_approval(self):
+        row, elsewhere = application(), application('vicecreators')
+        self.change(row, 'waive')
+        closed_at = row.closed_at
+        newer = application()
+        self.change(row, 'decide', {**self.APPROVED, 'votes': {'yes': 4, 'no': 0}})
+        self.assertEqual((row.status, row.decided_by, row.vote_snapshot, row.closed_at),
+                         ('approved', STAFF, {'yes': 4, 'no': 0}, closed_at))
+        self.change(row, 'waive', changed=False)
+        elsewhere.refresh_from_db()
+        newer.refresh_from_db()
+        self.assertEqual((row.status, elsewhere.status, newer.status), ('approved', 'waived', 'submitted'))
 
     def test_approval_covers_both_communities_and_nobody_else(self):
         row, elsewhere = application(), application('vicecreators', status='needs_info')
@@ -238,26 +284,25 @@ class DecisionTests(BotMixin, TestCase):
         self.assertEqual((elsewhere.status, elsewhere.decided_by, theirs.status), ('waived', STAFF, 'submitted'))
         self.assertIsNotNone(elsewhere.closed_at)
 
-    def test_denial_leaves_the_other_community_to_decide(self):
+    def test_denial_tells_the_other_communitys_staff_and_leaves_it_to_them(self):
         row, elsewhere = application(), application('vicecreators')
         self.change(row, 'decide', self.DENIED)
         elsewhere.refresh_from_db()
-        self.assertEqual(elsewhere.status, 'submitted')
+        self.assertEqual((elsewhere.status, elsewhere.flags), ('submitted', []))
+        self.assertEqual([flag['key'] for flag in elsewhere.staff_flags], ['denied_in_vicegamers'])
 
-    def test_waiving(self):
+    def test_waiving_closes_that_application_only(self):
+        row, elsewhere = application(status='needs_info'), application('vicecreators')
+        self.change(row, 'waive', {'decided_by': STAFF})
+        self.assertEqual((row.status, row.decided_by), ('waived', STAFF))
+        again = application()
+        self.change(row, 'waive', changed=False)  # A late repeat leaves a newer one alone.
+        for other in (again, elsewhere):
+            other.refresh_from_db()
+            self.assertEqual(other.status, 'submitted')
         denied = application(status='denied')
-        rows = [application(), application('vicecreators')]
-        theirs = application(discord_id=SOMEONE)
-        for expected in (2, 0):
-            response = self.bot(f'people/{PERSON}/waive/', {'decided_by': STAFF})
-            self.assertEqual(response.json(), {'closed': expected})
-        for row in rows:
-            row.refresh_from_db()
-            self.assertEqual((row.status, row.decided_by), ('waived', STAFF))
-        for row, status in [(denied, 'denied'), (theirs, 'submitted')]:
-            row.refresh_from_db()
-            self.assertEqual(row.status, status)
-        self.assertEqual(self.bot(f'people/{SOMEONE}/waive/', {}).json(), {'closed': 1})
+        self.change(denied, 'waive', changed=False)
+        self.assertEqual(denied.status, 'denied')
 
 
 class QuestionTests(BotMixin, ApiCase):
@@ -353,14 +398,14 @@ class AtTheSameMomentTests(BotMixin, TransactionTestCase):
             thread.join(20)
         return answers
 
-    def test_two_decisions_never_block_each_other_or_both_win(self):
+    def test_decisions_on_both_applications_never_block_each_other(self):
         approve = {'decision': 'approved', 'decided_by': STAFF}
         for number in range(15):
             person = str(int(PERSON) + number)
             one, two = application(discord_id=person), application('vicecreators', discord_id=person)
             codes = self.race((f'applications/{one.pk}/decide/', approve), (f'applications/{two.pk}/decide/', approve),
-                              (f'people/{person}/waive/', {}))
+                              (f'applications/{one.pk}/waive/', {}))
             self.assertEqual(codes[2], 200)
-            self.assertLessEqual(codes[:2].count(200), 1)
             self.assertLessEqual(set(codes[:2]), {200, 409})
+            self.assertGreaterEqual(codes[:2].count(200), 1)
             self.assertFalse(Application.objects.open().filter(discord_id=person).exists())

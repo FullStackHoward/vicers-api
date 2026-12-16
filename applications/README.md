@@ -59,27 +59,36 @@ In a `status/` response:
 
 Under `bot/`, for Vice Verify Bot only, with `APPLICATIONS_BOT_SECRET` in an `X-Bot-Secret`
 header. The other bots' shared secret does not work here. Channels, roles, hours and
-switches are in the `applications` section of `/api/bot-config/`.
+switches are in the `applications` section of `/api/bot-config/?community=…`, which takes
+the shared `BOT_API_SECRET` in the same header, not this one.
 
 | Method | Path | What it does |
 |---|---|---|
 | GET | `bot/<community>/applications/` | Everything that may still need something done: open applications, and closed ones whose post is still up. |
 | GET | `bot/people/?discord_id=…&discord_id=…` | Up to 100 people: whether each has an open application in either community, and when one last closed. |
-| POST | `bot/people/<discord id>/waive/` | `{decided_by?}`. Closes their open applications in both communities, because they got in another way. |
 | POST | `bot/applications/<id>/joined/` | They are in the server. |
 | POST | `bot/applications/<id>/posted/` | `{thread_id, message_id, replaces?}`. The post is up. |
 | POST | `bot/applications/<id>/post-removed/` | `{thread_id}`. The post is gone. |
 | POST | `bot/applications/<id>/ask/` | `{request_id, asked_by, text}`. Staff need to know more. |
 | POST | `bot/questions/<id>/relayed/` | The answer was passed on to staff. |
-| POST | `bot/applications/<id>/decide/` | `{decision: approved or denied, decided_by, reason?, staff_note?, votes?: {yes, no}}`. |
+| POST | `bot/applications/<id>/decide/` | `{decision: approved or denied, decided_by, reason?, staff_note?, votes?: {yes, no}}`. Approving also closes their open application in the other community. |
+| POST | `bot/applications/<id>/waive/` | `{decided_by?}`. Closes it because they got in another way. Name the staff member only if one did it by hand. |
 
 Rules the bot has to keep:
 
-- **`staff_only_flags` never go on the post.** Members can read it.
+- **`staff_only_flags` never go on the post.** Members can read it. One can appear after
+  the post is up, when the other community denies the same person: send it to the staff log.
 - **Only a 200 with `has_open_application: false` means someone has not applied.** A
   timeout, a 403 or any other answer means unknown, and nobody is removed on unknown.
-- Repeat a write until it gets an answer. `changed: false` means it was already done. A
-  409 includes the `application` as it stands and will not succeed by repeating it.
+- Repeat a write after a timeout, a 403, a 429 or a 5xx. A 200, 400, 404 or 409 is final:
+  take it out of the queue, and tell staff about anything but a 200. One that is refused
+  must not hold up the rest. `changed: false` means it was already done.
+- Send writes about one person one at a time, in the order things happened. A later one
+  that overtakes an earlier one leaves the wrong question or post on record.
+- A 409 from `bot/applications/` includes the `application` as it stands. `relayed/`
+  answers 409 `not_answered`, without one, if there is no answer yet.
+- `text`, `reason` and `staff_note` stop at 1000 characters. Discord allows more in a
+  form, so set the limit there.
 - A decision a staff member makes once is recorded once. If someone else decided first,
   or the applicant withdrew, the answer is 409 `already_closed`: tell staff.
 - `request_id` is the bot's own name for one staff question, such as the Discord
@@ -89,8 +98,8 @@ Rules the bot has to keep:
   were erased. Report it with `post-removed/`.
 - A second post has to name the first in `replaces`.
 - The API does not know who is in the server or verified. Refusing to approve someone who
-  left, or to deny someone already verified, is up to the bot. So is calling `waive/` for a
-  verified member who has an open application.
+  left, or to deny someone already verified, is up to the bot. So is calling `waive/` for each
+  open application of someone verified another way. `bot/people/` gives the ids.
 
 ## Limits
 

@@ -97,6 +97,11 @@ class ApplicationSectionTests(EnvMixin, TestCase):
         self.assertEqual(section['forum_channel_id'], CHANNEL)
         self.assertEqual(section['staff_role_ids'], ['111111111111111111', '222222222222222222'])
         self.assertEqual((section['reminder_hours'], section['kick_hours']), (8, 24))
+        self.assertEqual(set(section), {
+            'accepting', 'reminders_on', 'kicks_on', 'opened_at', 'apply_url', 'rules_url', 'discord_url',
+            'waiting_room_channel_id', 'apply_channel_id', 'forum_channel_id', 'staff_log_channel_id',
+            'verified_role_id', 'staff_role_ids', 'reminder_hours', 'kick_hours', 'staff_reminder_hours',
+            'post_removal_days', 'updated_at'})
         other = self.section('vicecreators')
         self.assertEqual((other['forum_channel_id'], other['staff_role_ids']), ('', []))
 
@@ -108,6 +113,8 @@ class ApplicationSectionTests(EnvMixin, TestCase):
         on = {'intake_open': True, 'reminders_on': True, 'kicks_on': True}
         section = self.section(**on)
         self.assertTrue(section['accepting'] and section['reminders_on'] and section['kicks_on'])
+        section = self.section(**{**on, 'kicks_on': False})
+        self.assertEqual((section['reminders_on'], section['kicks_on']), (True, False))
         self.assertFalse(self.section(**{**on, 'reminders_on': False})['kicks_on'])
         section = self.section(**{**on, 'intake_open': False})
         self.assertFalse(section['reminders_on'] or section['kicks_on'])
