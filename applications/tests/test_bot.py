@@ -291,6 +291,18 @@ class DecisionTests(BotMixin, TestCase):
         self.assertEqual((elsewhere.status, elsewhere.flags), ('submitted', []))
         self.assertEqual([flag['key'] for flag in elsewhere.staff_flags], ['denied_in_vicegamers'])
 
+    def test_staff_who_verified_someone_are_named_even_if_the_bot_waived_first(self):
+        row = application()
+        self.change(row, 'waive')
+        closed_at = row.closed_at
+        self.change(row, 'waive', {'decided_by': STAFF})
+        self.change(row, 'waive', {'decided_by': STAFF}, changed=False)
+        self.change(row, 'waive', {'decided_by': OTHER_STAFF}, changed=False)
+        self.assertEqual((row.decided_by, row.closed_at), (STAFF, closed_at))
+        self.conflict(row, 'decide', {**self.APPROVED, 'decided_by': OTHER_STAFF}, 'already_closed')
+        row.erase()
+        self.change(row, 'waive', {'decided_by': OTHER_STAFF}, changed=False)
+
     def test_waiving_closes_that_application_only(self):
         row, elsewhere = application(status='needs_info'), application('vicecreators')
         self.change(row, 'waive', {'decided_by': STAFF})
@@ -379,7 +391,10 @@ class QuestionTests(BotMixin, ApiCase):
 
 @skipUnless(connection.features.has_select_for_update, 'Needs a database that locks rows.')
 class AtTheSameMomentTests(BotMixin, TransactionTestCase):
-    """GitHub's checks run these on PostgreSQL."""
+    """
+    GitHub's checks run this on PostgreSQL. It empties the settings rows afterwards, so a
+    second test here has to create them again first.
+    """
 
     def race(self, *requests):
         ready, answers = threading.Barrier(len(requests)), [None] * len(requests)

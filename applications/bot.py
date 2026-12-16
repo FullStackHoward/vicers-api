@@ -305,6 +305,15 @@ class DecisionSerializer(serializers.Serializer):
     votes = VotesSerializer(required=False)
 
 
+def waived_by_nobody(application):
+    """
+    Staff let someone in by giving the role, and the bot waives anyone it sees with the
+    role. If that got here first, what staff did still has to be recorded. A waive naming
+    a staff member stands.
+    """
+    return application.status == ApplicationStatus.WAIVED and not (application.decided_by or application.erased_at)
+
+
 class DecisionView(ChangeView):
     """
     Approved or denied. Someone approved is accepted in both communities, so an application
@@ -317,7 +326,7 @@ class DecisionView(ChangeView):
     def change(self, application, decision, decided_by, reason='', staff_note='', votes=None):
         if (application.status, application.decided_by) == (decision, decided_by):
             return False
-        if not (decision == ApplicationStatus.APPROVED and self.waived_on_the_way(application)):
+        if not (decision == ApplicationStatus.APPROVED and waived_by_nobody(application)):
             self.require_open(application)
             application.closed_at = timezone.now()
         application.status = decision
@@ -341,14 +350,6 @@ class DecisionView(ChangeView):
                 other.save(update_fields=['staff_flags', 'updated_at'])
         return True
 
-    def waived_on_the_way(self, application):
-        """
-        Approving gives the role, and the bot waives anyone it sees with the role. If that
-        got here first, this is still the approval that let them in. A waive naming a staff
-        member was their doing, and stands.
-        """
-        return application.status == ApplicationStatus.WAIVED and not (application.decided_by or application.erased_at)
-
 
 class WaiveSerializer(serializers.Serializer):
     decided_by = DiscordIdField(required=False)
@@ -363,6 +364,11 @@ class WaiveView(ChangeView):
     serializer_class = WaiveSerializer
 
     def change(self, application, decided_by=''):
+        if decided_by and waived_by_nobody(application):
+            # The bot saw the role before this arrived. Keep who gave it.
+            application.decided_by = decided_by
+            application.save(update_fields=['decided_by', 'updated_at'])
+            return True
         if not application.is_open:
             return False
         application.status = ApplicationStatus.WAIVED
