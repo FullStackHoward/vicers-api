@@ -19,7 +19,7 @@ from django.test import SimpleTestCase
 MODULE = 'community.management.commands.backup_database'
 PASSWORD = 'not-a-real-password'
 
-POSTGRES = mock.Mock(vendor='postgresql', settings_dict={
+POSTGRES = mock.Mock(vendor='postgresql', pg_version=160004, settings_dict={
     'NAME': 'test_db',
     'USER': 'test_user',
     'PASSWORD': PASSWORD,
@@ -35,7 +35,10 @@ class BackupDatabaseTests(SimpleTestCase):
         self.root = Path(tmp.name).resolve()
         self.dir = self.root / 'backups' / 'vicers-api'
 
-        for target, new in (('connection', POSTGRES), ('subprocess.run', mock.Mock())):
+        # An empty stand-in for /usr, so what this machine has installed is ignored.
+        self.usr = self.root / 'usr'
+        for target, new in (('VERSIONED_ROOT', self.usr), ('connection', POSTGRES),
+                            ('subprocess.run', mock.Mock())):
             patcher = mock.patch(f'{MODULE}.{target}', new)
             patched = patcher.start()
             self.addCleanup(patcher.stop)
@@ -90,6 +93,40 @@ class BackupDatabaseTests(SimpleTestCase):
         self.assertNotIn(PASSWORD, ' '.join(command))
         self.assertNotIn(PASSWORD, output)
         self.assertEqual(kwargs['env']['PGPASSWORD'], PASSWORD)
+
+    def install(self, name, mode=0o755):
+        path = self.usr / name / 'bin' / 'pg_dump'
+        path.parent.mkdir(parents=True)
+        path.touch()
+        path.chmod(mode)
+        return str(path)
+
+    def used(self):
+        return self.run_mock.call_args.args[0][0]
+
+    def test_uses_the_oldest_install_the_server_version_allows(self):
+        # The server is version 16. 9.6 and 15 are too old for it.
+        for name in ('pgsql-9.6', 'pgsql-15', 'pgsql-18', 'pgsql-tools'):
+            self.install(name)
+        seventeen = self.install('pgsql-17')
+
+        output = self.backup()
+
+        self.assertEqual(self.used(), seventeen)
+        self.assertIn(f'PostgreSQL 16 with {seventeen}', output)
+
+    def test_compares_versions_as_numbers(self):
+        with mock.patch.object(POSTGRES, 'pg_version', 90624):
+            self.install('pgsql-18')
+            ten = self.install('pgsql-10')
+            self.backup()
+        self.assertEqual(self.used(), ten)
+
+    def test_falls_back_to_path_when_no_install_is_new_enough(self):
+        self.install('pgsql-15')
+        self.install('pgsql-16', mode=0o644)
+        self.backup()
+        self.assertEqual(self.used(), 'pg_dump')
 
     def test_prunes_only_its_own_oldest_backups(self):
         old = self.old_backups(4)
