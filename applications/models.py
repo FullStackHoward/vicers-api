@@ -135,9 +135,21 @@ class ApplicationSettings(models.Model):
         return self.intake_open and self.active_questions().exists()
 
     @property
+    def reminding(self):
+        """Nobody is told to apply while they cannot, whatever the switch says."""
+        return self.reminders_on and self.accepting
+
+    @property
+    def kicking(self):
+        return self.kicks_on and self.reminding
+
+    @property
+    def staff_roles(self):
+        return [role.strip() for role in self.staff_role_ids.split(',') if role.strip()]
+
+    @property
     def accepted_roles(self):
-        staff = (role.strip() for role in self.staff_role_ids.split(','))
-        return {role for role in [self.verified_role_id, *staff] if role}
+        return {role for role in [self.verified_role_id, *self.staff_roles] if role}
 
     def clean(self):
         errors = {}
@@ -149,6 +161,9 @@ class ApplicationSettings(models.Model):
             if not conf.sign_in_ready():
                 errors.setdefault('intake_open', []).append(
                     'Discord sign-in is not set up on the server yet. See applications/README.md.')
+            if not conf.bot_secret():
+                errors.setdefault('intake_open', []).append(
+                    'The bot cannot read applications yet. See APPLICATIONS_BOT_SECRET in applications/README.md.')
             # People accepted in one community do not apply to the other, so both roles are needed.
             for other in self._others().filter(verified_role_id=''):
                 errors.setdefault('intake_open', []).append(
@@ -415,6 +430,7 @@ class Application(models.Model):
     thread_id = models.CharField(max_length=20, blank=True)
     first_message_id = models.CharField(max_length=20, blank=True)
     thread_posted_at = models.DateTimeField(null=True, blank=True)
+    post_removed_at = models.DateTimeField(null=True, blank=True)
     vote_snapshot = models.JSONField(null=True, blank=True)
 
     decided_by = models.CharField('decided by (Discord id)', max_length=20, blank=True)
@@ -451,9 +467,18 @@ class Application(models.Model):
     def is_open(self):
         return self.status in OPEN_STATUSES
 
+    @property
+    def post_is_up(self):
+        return bool(self.thread_id) and self.post_removed_at is None
+
+    def waiting_question(self):
+        """The question the applicant has to answer now, if there is one."""
+        return self.questions.last() if self.status == ApplicationStatus.NEEDS_INFO else None
+
     def delete(self, *args, **kwargs):
         raise RuntimeError('Applications are never deleted. Use erase() for a deletion request.')
 
+    @transaction.atomic
     def erase(self):
         """
         Answers a deletion request: clears everything about the person except the
@@ -461,6 +486,7 @@ class Application(models.Model):
         """
         if self.is_open:
             raise ValueError('Close the application before erasing it.')
+        self.questions.all().delete()
         self.answers = []
         self.flags = []
         self.staff_flags = []
@@ -474,3 +500,28 @@ class Application(models.Model):
             'answers', 'flags', 'staff_flags', 'discord_username', 'decision_reason', 'staff_note',
             'vote_snapshot', 'erased_at', 'updated_at',
         ])
+
+
+class StaffQuestion(models.Model):
+    """
+    Something staff asked about an application, and the answer. Only the newest can be
+    answered, and only while the application needs info.
+    """
+
+    application = models.ForeignKey(Application, on_delete=models.PROTECT, related_name='questions')
+    request_id = models.CharField(max_length=64, help_text='Chosen by the bot, so asking twice by accident counts once.')
+    text = models.TextField(help_text='The applicant can read this.')
+    asked_by = models.CharField('asked by (Discord id)', max_length=20)
+    asked_at = models.DateTimeField(auto_now_add=True)
+    answer = models.TextField(blank=True)
+    answered_at = models.DateTimeField(null=True, blank=True)
+    relayed_at = models.DateTimeField(null=True, blank=True, help_text='When the bot passed the answer on to staff.')
+
+    class Meta:
+        ordering = ['id']
+        constraints = [
+            models.UniqueConstraint(fields=['application', 'request_id'], name='one_question_per_request'),
+        ]
+
+    def __str__(self):
+        return f'Question {self.pk} on application {self.application_id}'

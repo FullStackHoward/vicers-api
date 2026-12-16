@@ -63,8 +63,12 @@ def flags_for(community, discord_id, values, now=None):
         account_age_flag(community, discord_id, now),
         denial_flag('denied_before', community, discord_id, 'here'),
     ]
-    staff_flags = [
+    return [f for f in flags if f], staff_flags_for(community, discord_id)
+
+
+def staff_flags_for(community, discord_id):
+    flags = [
         denial_flag(f'denied_in_{other.value}', other.value, discord_id, f'in {other.label}')
         for other in Community if other.value != community
     ]
-    return [f for f in flags if f], [f for f in staff_flags if f]
+    return [f for f in flags if f]

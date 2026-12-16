@@ -18,6 +18,7 @@ SIGN_IN = {
     'APPLICATIONS_CLIENT_ID': '1',
     'APPLICATIONS_CLIENT_SECRET': 'not-a-real-secret',
     'APPLICATIONS_SIGNING_KEY': 'not-a-real-key',
+    'APPLICATIONS_BOT_SECRET': 'not-a-real-bot-secret',
 }
 CHANNEL = '123456789012345678'
 
@@ -75,12 +76,13 @@ class SettingsTests(TestCase):
         self.fill()
         self.assertEqual(self.errors(), set())
 
-    def test_intake_needs_sign_in_on_the_server(self):
+    def test_intake_needs_sign_in_and_the_bot_on_the_server(self):
         self.fill()
         self.row.intake_open = True
         self.assertEqual(self.errors(), set())
-        with mock.patch.dict(os.environ, {'APPLICATIONS_CLIENT_SECRET': ' '}):
-            self.assertEqual(self.errors(), {'intake_open'})
+        for name in ('APPLICATIONS_CLIENT_SECRET', 'APPLICATIONS_BOT_SECRET'):
+            with mock.patch.dict(os.environ, {name: ' '}):
+                self.assertEqual(self.errors(), {'intake_open'}, name)
 
     def test_intake_needs_both_communities_verified_roles(self):
         self.fill()
@@ -285,7 +287,9 @@ class AdminTests(TestCase):
             with self.subTest(model=model):
                 self.assertEqual(self.client.get(self.url(model, 'changelist')).status_code, 200)
                 self.assertEqual(self.client.get(self.url(model, 'change', pk)).status_code, 200)
+        row.questions.create(request_id='a', text='<u>Why?</u>', asked_by=PERSON)
         page = self.client.get(self.url('application', 'change', row.pk)).content.decode()
+        self.assertIn('&lt;u&gt;Why?', page)
         self.assertIn('&lt;script&gt;x', page)
         self.assertNotIn('<script>x', page)
 
@@ -319,6 +323,13 @@ class AdminTests(TestCase):
         self.assertEqual((absent.status, absent.answers), ('withdrawn', []))
         self.assertIsNotNone(absent.closed_at)
         self.assertEqual((present.status, present.answers), ('submitted', [{'key': 'a'}]))
+
+    def test_someone_closed_for_never_joining_is_told_why(self):
+        row = application()
+        self.client.post(self.url('application', 'changelist'),
+                         {'action': 'close_never_joined', '_selected_action': [row.pk]})
+        row.refresh_from_db()
+        self.assertIn('had not joined', row.decision_reason)
 
     def test_view_only_staff_cannot_erase(self):
         from django.contrib.auth.models import Permission

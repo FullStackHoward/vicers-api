@@ -13,6 +13,7 @@ from zoneinfo import available_timezones
 
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
+from rest_framework import serializers
 
 from .conditions import evaluate, is_empty
 
@@ -35,6 +36,13 @@ def clean_text(value):
     value = value.replace('\r\n', '\n').replace('\r', '\n')
     kept = (c for c in value if c in '\n\t' or unicodedata.category(c) not in ('Cc', 'Cs'))
     return ''.join(kept).strip()
+
+
+class CleanTextField(serializers.CharField):
+    """Cleaned before it is checked, so text with nothing left counts as blank."""
+
+    def run_validation(self, data=serializers.empty):
+        return super().run_validation(clean_text(data) if isinstance(data, str) else data)
 
 
 def clean_value(question, raw):
