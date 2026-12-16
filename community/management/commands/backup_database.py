@@ -4,9 +4,13 @@ Takes a PostgreSQL backup with pg_dump. The deploy runs this before migrating.
 Backups are in pg_dump's custom format and hold personal data, so they live
 outside public_html and only the account that made them can read them.
 
-To restore one, create an empty database owned by the API's database user, then:
+pg_dump refuses a server newer than itself, and the one on PATH may be older than
+the server, so this looks for a versioned install first (see find_pg_dump).
 
-    pg_restore --exit-on-error --no-owner --no-privileges \
+To restore one, create an empty database owned by the API's database user, then
+run the pg_restore that sits next to the pg_dump named in the deploy's output:
+
+    /usr/pgsql-NN/bin/pg_restore --exit-on-error --no-owner --no-privileges \
         --host=DB_HOST --port=DB_PORT --username=DB_USER --dbname=NEW_DB_NAME \
         ~/backups/vicers-api/vicers-api-YYYYMMDDTHHMMSSZ.dump
 
@@ -17,6 +21,7 @@ any table a later migration added, and the next migrate would trip over it.
 """
 
 import os
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +35,22 @@ DEFAULT_KEEP = 14
 # Matches only the names this command writes, so pruning never touches a file
 # somebody put in the directory by hand.
 BACKUP_GLOB = f'vicers-api-{"[0-9]" * 8}T{"[0-9]" * 6}Z.dump'
+
+# Where the PostgreSQL packages for RHEL-family servers put each version's tools.
+VERSIONED_ROOT = Path('/usr')
+
+
+def find_pg_dump(server_major):
+    """
+    The oldest versioned pg_dump that is new enough for the server, or plain
+    'pg_dump' from PATH when there is none.
+    """
+    found = []
+    for path in VERSIONED_ROOT.glob('pgsql-*/bin/pg_dump'):
+        match = re.fullmatch(r'pgsql-(\d+)', path.parent.parent.name)
+        if match and int(match[1]) >= server_major and os.access(path, os.X_OK):
+            found.append((int(match[1]), str(path)))
+    return min(found)[1] if found else 'pg_dump'
 
 
 class Command(BaseCommand):
@@ -101,7 +122,10 @@ class Command(BaseCommand):
 
     def dump(self, path):
         db = connection.settings_dict
-        command = ['pg_dump', '--format=custom', '--no-password', f'--file={path}']
+        server_major = connection.pg_version // 10000
+        pg_dump = find_pg_dump(server_major)
+        self.stdout.write(f'Backing up PostgreSQL {server_major} with {pg_dump}')
+        command = [pg_dump, '--format=custom', '--no-password', f'--file={path}']
         for flag, key in (('host', 'HOST'), ('port', 'PORT'), ('username', 'USER'), ('dbname', 'NAME')):
             if db.get(key):
                 command.append(f'--{flag}={db[key]}')
@@ -115,9 +139,9 @@ class Command(BaseCommand):
         try:
             result = subprocess.run(command, env=env, stderr=subprocess.PIPE, text=True)
         except FileNotFoundError as exc:
-            raise CommandError('pg_dump was not found on PATH. No backup was made.') from exc
+            raise CommandError(f'{pg_dump} was not found. No backup was made.') from exc
         if result.returncode != 0:
             raise CommandError(
-                f'pg_dump failed with exit code {result.returncode}. No backup was made.\n'
+                f'{pg_dump} failed with exit code {result.returncode}. No backup was made.\n'
                 f'{result.stderr.strip()}'
             )
