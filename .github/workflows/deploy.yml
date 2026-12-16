@@ -4,12 +4,63 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+# Pushes run one at a time, tests included, so they deploy in the order they were
+# pushed and none is stopped halfway through a migration. Each pull request run
+# gets a group of its own.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'deploy-vicers-api' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    # Throwaway values. These four are read at import time, so nothing runs
+    # without them; the tests never use them to reach Discord.
+    env:
+      DJANGO_SETTINGS_MODULE: vicers.settings.local
+      SECRET_KEY: ci-only-not-a-secret
+      DISCORD_BOT_TOKEN: ci-only-not-a-token
+      VG_GUILD_ID: '1'
+      VC_GUILD_ID: '2'
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      # Django 6.0 needs Python 3.12 or newer.
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install requirements
+        run: pip install -r requirements.txt
+
+      - name: Check for missing migrations
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Run the tests
+        run: python manage.py test
+
   deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
     steps:
+      # 'set -e' stops the script at the first failure, so a failed install,
+      # backup or migration never reaches the restart. The action's script_stop
+      # option is left off: it adds its own check after every line, which 'set -e'
+      # makes redundant. The pull names the commit that was tested, not main,
+      # which may have moved on to one that was not.
       - name: Deploy to server
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -17,10 +68,12 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
+            set -e
             cd /home/joshhowa/public_html/vicers.net/api
-            git pull origin main
+            git pull origin ${{ github.sha }}
             source venv/bin/activate
             pip install -r requirements.txt
+            python manage.py backup_database --settings=vicers.settings.production
             python manage.py migrate --settings=vicers.settings.production
             python manage.py collectstatic --no-input --settings=vicers.settings.production
             sudo systemctl restart vicers-api
