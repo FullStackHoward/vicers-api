@@ -109,14 +109,16 @@ def seed(apps, schema_editor):
     for community, apply_url, questions, rules in COMMUNITIES:
         Settings.objects.get_or_create(community=community, defaults={'apply_url': apply_url})
         for position, question in enumerate(questions, start=1):
-            Question.objects.create(community=community, order=position * 10, **question)
+            Question.objects.get_or_create(
+                community=community, key=question['key'], defaults={'order': position * 10, **question})
         for key, condition, text, severity in rules:
-            FlagRule.objects.create(community=community, key=key, condition=condition, text=text, severity=severity)
+            FlagRule.objects.get_or_create(
+                community=community, key=key, defaults={'condition': condition, 'text': text, 'severity': severity})
 
 
 class Migration(migrations.Migration):
 
     dependencies = [('applications', '0001_initial')]
 
-    # Going back only has to undo 0001, which drops the tables.
+    # Going back keeps the rows, which staff may have edited. Undoing 0001 drops the tables.
     operations = [migrations.RunPython(seed, migrations.RunPython.noop)]

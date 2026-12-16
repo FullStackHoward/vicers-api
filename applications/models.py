@@ -14,7 +14,7 @@ Secrets and guild ids stay in the environment, as in botconfig.
 
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 from botconfig.models import https_only, snowflake
@@ -139,12 +139,17 @@ class ApplicationSettings(models.Model):
             errors.setdefault(switch, []).append(f'Fill these in first: {", ".join(missing)}.')
 
     def save(self, *args, **kwargs):
-        was_open = ApplicationSettings.objects.filter(pk=self.pk, intake_open=True).exists()
-        if self.intake_open and not was_open:
-            self.opened_at = timezone.now()
+        # Locked and read again, because another save may have opened intake since this
+        # row was loaded. Writing back the older opened_at would cut people's time short.
+        with transaction.atomic():
+            stored = ApplicationSettings.objects.select_for_update().filter(pk=self.pk).first()
+            if self.intake_open and not (stored and stored.intake_open):
+                self.opened_at = timezone.now()
+            elif stored:
+                self.opened_at = stored.opened_at
             if kwargs.get('update_fields') is not None:
                 kwargs['update_fields'] = {*kwargs['update_fields'], 'opened_at'}
-        super().save(*args, **kwargs)
+            super().save(*args, **kwargs)
 
 
 class QuestionType(models.TextChoices):
@@ -424,4 +429,8 @@ class Application(models.Model):
         self.staff_note = ''
         self.vote_snapshot = None
         self.erased_at = self.erased_at or timezone.now()
-        self.save()
+        # Only these, so a decision recorded since this row was loaded is not undone.
+        self.save(update_fields=[
+            'answers', 'flags', 'staff_flags', 'discord_username', 'decision_reason', 'staff_note',
+            'vote_snapshot', 'erased_at', 'updated_at',
+        ])

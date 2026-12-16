@@ -1,3 +1,6 @@
+from importlib import import_module
+
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.contrib.admin.models import LogEntry
 from django.core.exceptions import ValidationError
@@ -31,6 +34,14 @@ class SeedTests(TestCase):
         for row in ApplicationSettings.objects.all():
             self.assertFalse(row.intake_open or row.reminders_on or row.kicks_on)
             self.assertIsNone(row.opened_at)
+
+    def test_seeding_again_keeps_staff_edits(self):
+        Question.objects.filter(community='vicegamers', key='consent').update(label='Edited')
+        before = [Question.objects.count(), FlagRule.objects.count(), ApplicationSettings.objects.count()]
+        import_module('applications.migrations.0002_starting_questions').seed(apps, None)
+        self.assertEqual(
+            [Question.objects.count(), FlagRule.objects.count(), ApplicationSettings.objects.count()], before)
+        self.assertEqual(Question.objects.get(community='vicegamers', key='consent').label, 'Edited')
 
 
 class SettingsTests(TestCase):
@@ -92,6 +103,15 @@ class SettingsTests(TestCase):
         self.row.save()
         self.row.refresh_from_db()
         self.assertGreater(self.row.opened_at, first)
+
+    def test_an_overlapping_save_keeps_the_opening_time(self):
+        stale = ApplicationSettings.objects.get(pk=self.row.pk)
+        self.row.intake_open = True
+        self.row.save()
+        stale.intake_open = True
+        stale.save()
+        stale.refresh_from_db()
+        self.assertEqual(stale.opened_at, self.row.opened_at)
 
 
 class QuestionTests(TestCase):
@@ -197,6 +217,13 @@ class ApplicationTests(TestCase):
         self.assertEqual((row.answers, row.flags, row.staff_flags, row.vote_snapshot), ([], [], [], None))
         self.assertEqual((row.discord_username, row.decision_reason, row.staff_note), ('', '', ''))
         self.assertIsNotNone(row.erased_at)
+
+    def test_erase_does_not_undo_a_newer_decision(self):
+        stale = application(status='denied', answers=[{'key': 'a'}])
+        Application.objects.filter(pk=stale.pk).update(status='approved')
+        stale.erase()
+        stale.refresh_from_db()
+        self.assertEqual((stale.status, stale.answers), ('approved', []))
 
     def test_open_application_cannot_be_erased(self):
         with self.assertRaises(ValueError):
