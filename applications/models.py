@@ -149,6 +149,14 @@ class ApplicationSettings(models.Model):
             if not conf.sign_in_ready():
                 errors.setdefault('intake_open', []).append(
                     'Discord sign-in is not set up on the server yet. See applications/README.md.')
+            # People accepted in one community do not apply to the other, so both roles are needed.
+            for other in self._others().filter(verified_role_id=''):
+                errors.setdefault('intake_open', []).append(
+                    f'Fill in the verified role for {other.get_community_display()} first. Its members do not apply here.')
+        if not self.verified_role_id:
+            for other in self._others().filter(intake_open=True):
+                errors.setdefault('verified_role_id', []).append(
+                    f'{other.get_community_display()} is accepting applications and needs this to recognise members.')
         if self.reminders_on:
             self._require(errors, 'reminders_on', ['apply_url', 'apply_channel_id'])
             if not self.intake_open:
@@ -161,6 +169,9 @@ class ApplicationSettings(models.Model):
             errors['kick_hours'] = ['Removal has to come after the reminder.']
         if errors:
             raise ValidationError(errors)
+
+    def _others(self):
+        return ApplicationSettings.objects.exclude(pk=self.pk)
 
     def _require(self, errors, switch, names):
         missing = [str(self._meta.get_field(name).verbose_name) for name in names if not getattr(self, name)]

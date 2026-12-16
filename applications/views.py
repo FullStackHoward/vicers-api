@@ -15,7 +15,6 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import exceptions, serializers, status
-from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -23,9 +22,10 @@ from rest_framework.views import APIView
 from arcade import discord_api
 from arcade.views import avatar_url
 from community.models import Community
+from vicers.parsers import LimitedJSONParser
 
 from . import conf, identity
-from .answers import clean_answers, snapshot
+from .answers import clean_answers, form_version, snapshot
 from .flags import flags_for
 from .models import Application, ApplicationSettings, ApplicationStatus
 from .standing import standing
@@ -55,7 +55,7 @@ class ApplicationsView(APIView):
     authentication_classes = [identity.ApplicantIdentity]
     permission_classes = [IsAuthenticated]
     throttle_classes = [ApplicantThrottle]
-    parser_classes = [JSONParser]
+    parser_classes = [LimitedJSONParser]
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -94,11 +94,13 @@ class FormView(ApplicationsView):
     def get(self, request, community):
         settings = ApplicationSettings.for_community(community)
         accepting = settings.accepting
+        questions = list(settings.active_questions()) if accepting else []
         return Response({
             'community': community,
             'accepting': accepting,
             'client_id': conf.public_client_id(),
             'rules_url': settings.rules_url,
+            'form_version': form_version(questions),
             'questions': [
                 {
                     'key': question.key,
@@ -110,8 +112,8 @@ class FormView(ApplicationsView):
                     'options': question.options,
                     'show_if': question.show_if,
                 }
-                for question in settings.active_questions()
-            ] if accepting else [],
+                for question in questions
+            ],
         })
 
 
@@ -210,6 +212,9 @@ class ApplyView(ApplicationsView):
             raise Refused(400, 'rejected', 'That did not go through. Reload the page and try again.')
 
         questions = list(settings.active_questions())
+        if body.get('form_version') != form_version(questions):
+            raise Refused(409, 'form_changed',
+                          'The questions changed while you were filling this in. Please check your answers and send again.')
         try:
             values, errors = clean_answers(questions, body.get('answers'))
         except ValidationError:

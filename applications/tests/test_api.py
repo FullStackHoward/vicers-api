@@ -4,20 +4,26 @@ The applicant's side. Discord is never called: member lookups are answered from
 server", or an exception.
 """
 
+import bz2
+import http.client
 import io
 import json
 import os
 import urllib.error
 from datetime import timedelta
 from unittest import mock
+from urllib.parse import parse_qs
 
 from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
 
-from applications import identity, throttles, views
+from applications import identity, standing, throttles, views
+from applications.answers import form_version
 from applications.models import Application, ApplicationSettings, Question
 from arcade import discord_api
+from arcade.views import RunParser
+from vicers.parsers import LimitedJSONParser
 
 from .test_models import PERSON, SIGN_IN, application
 
@@ -80,7 +86,11 @@ class ApiCase(TestCase):
             **{**self.headers(), **extra})
 
     def apply(self, community='vicegamers', **changes):
-        return self.post(f'{community}/apply', {'answers': {**ANSWERS, **changes}})
+        return self.send({**ANSWERS, **changes}, community)
+
+    def send(self, answers, community='vicegamers', **extra):
+        version = form_version(ApplicationSettings.for_community(community).active_questions())
+        return self.post(f'{community}/apply', {'form_version': version, 'answers': answers, **extra})
 
     def refused(self, response, status, code):
         self.assertEqual((response.status_code, response.json()['error']), (status, code), response.content)
@@ -260,6 +270,7 @@ class StatusTests(ApiCase):
     def test_an_outage_never_reads_as_not_accepted(self):
         for problem in [discord_api.DiscordUnavailable('x'), discord_api.DiscordError('x', status=403, code=50001),
                         discord_api.DiscordError('Unknown Guild', status=404, code=10004)]:
+            cache.clear()
             with self.subTest(problem=problem), self.assertLogs('applications.standing'):
                 self.servers = {'vicegamers': problem, 'vicecreators': problem}
                 # A newcomer still gets the form. The bot waives it later if need be.
@@ -280,21 +291,46 @@ class StatusTests(ApiCase):
         ApplicationSettings.objects.update(intake_open=False)
         self.assertEqual(self.pick('accepting', 'can_apply', 'discord_url'), (False, False, DISCORD_LINK))
 
-    def test_lookups_are_remembered_briefly_but_failures_are_not(self):
+    def test_lookups_are_remembered_briefly(self):
         self.status()
         self.status()
         self.assertEqual(self.lookups.call_count, 2)
-        cache.clear()
-        self.servers['vicegamers'] = discord_api.DiscordUnavailable('x')
-        with self.assertLogs('applications.standing'):
-            self.status()
+
+    def test_one_failed_lookup_pauses_them_for_everyone(self):
+        for problem in [discord_api.DiscordUnavailable('x'), discord_api.DiscordError('x', status=429)]:
+            with self.subTest(problem=problem):
+                cache.clear()
+                self.lookups.reset_mock()
+                self.servers['vicegamers'] = problem
+                with self.assertLogs('applications.standing'):
+                    self.status()
+                other = self.get('vicecreators/status', **self.headers('555555555555555555'))
+                self.assertIsNone(other.json()['in_server'])
+                self.assertEqual(self.apply().status_code, 201)
+                self.assertEqual(self.lookups.call_count, 1)
+                Application.objects.update(status='withdrawn', closed_at=timezone.now() - timedelta(hours=1))
+
+    def test_a_wrong_server_id_only_affects_that_community(self):
+        self.servers = {'vicegamers': discord_api.DiscordError('Unknown Guild', status=404, code=10004),
+                        'vicecreators': [VERIFIED['vicecreators']]}
+        with self.assertLogs('applications.standing', 'ERROR'):
+            self.assertEqual(self.pick('accepted', 'in_server'), ('elsewhere', None))
+
+    def test_approval_shows_at_once(self):
         self.servers['vicegamers'] = []
-        self.assertTrue(self.status()['in_server'])
+        waiting = application()
+        self.status()
+        self.servers['vicegamers'] = [VERIFIED['vicegamers']]
+        Application.objects.filter(pk=waiting.pk).update(status='approved', closed_at=timezone.now())
+        self.assertEqual(self.pick('accepted', 'can_apply', 'discord_url'), ('here', False, DISCORD_LINK))
 
     def test_nobody_sees_anyone_else(self):
         application()
-        response = self.get('vicegamers/status', **self.headers('555555555555555555'))
-        self.assertIsNone(response.json()['application'])
+        self.servers['vicegamers'] = [VERIFIED['vicegamers']]
+        self.assertEqual(self.status()['accepted'], 'here')
+        self.servers['vicegamers'] = None
+        other = self.get('vicegamers/status', **self.headers('555555555555555555')).json()
+        self.assertEqual((other['application'], other['accepted'], other['discord_url']), (None, None, None))
 
     def test_limited_per_person(self):
         with mock.patch.object(throttles.ApplicantThrottle, 'rate', '2/min'):
@@ -327,14 +363,28 @@ class ApplyTests(ApiCase):
         self.lookups.assert_not_called()
 
     def test_odd_requests(self):
-        for body in [[], {}, {'answers': None}, {'answers': ['a']}, {'answers': 'a'}]:
+        for answers in [None, ['a'], 'a']:
+            with self.subTest(answers=answers):
+                self.refused(self.send(answers), 400, 'bad_answers')
+        for body in [[], {}, {'answers': ANSWERS}]:
             with self.subTest(body=body):
-                self.refused(self.post('vicegamers/apply', body), 400, 'bad_answers')
+                self.refused(self.post('vicegamers/apply', body), 409, 'form_changed')
         response = self.client.post('/api/applications/vicegamers/apply/', '{', content_type='application/json',
                                     **self.headers())
         self.refused(response, 400, 'parse_error')
-        self.refused(self.post('vicegamers/apply', {'answers': ANSWERS, 'leave_blank': 'x'}), 400, 'rejected')
+        self.refused(self.send(ANSWERS, leave_blank='x'), 400, 'rejected')
         self.assertEqual(Application.objects.count(), 0)
+
+    def test_questions_edited_while_someone_is_typing(self):
+        seen = self.client.get('/api/applications/vicegamers/form/').json()['form_version']
+        body = {'form_version': seen, 'answers': ANSWERS}
+        age = Question.objects.get(community='vicegamers', key='age_ok')
+        age.label = 'Are you under 25?'
+        age.save()
+        self.refused(self.post('vicegamers/apply', body), 409, 'form_changed')
+        self.assertEqual(Application.objects.count(), 0)
+        body['form_version'] = self.client.get('/api/applications/vicegamers/form/').json()['form_version']
+        self.assertEqual(self.post('vicegamers/apply', body).status_code, 201)
 
     def test_closed(self):
         ApplicationSettings.objects.filter(community='vicegamers').update(intake_open=False)
@@ -403,6 +453,40 @@ class WithdrawTests(ApiCase):
             self.assertEqual(row.status, status)
 
 
+class BodyTests(ApiCase):
+    """Any stranger can send these, here and to the arcade."""
+
+    PATHS = ['/api/applications/sign-in/', '/api/arcade/token']
+
+    def send_raw(self, path, body, content_type='application/json'):
+        return self.client.generic('POST', path, body, content_type=content_type)
+
+    def test_named_encodings_are_ignored(self):
+        for path in self.PATHS:
+            for charset in ['bz2', 'zlib', 'rot13', 'punycode', 'utf-16']:
+                with self.subTest(path=path, charset=charset):
+                    body = bz2.compress(b'{"code": "x"}') if charset == 'bz2' else b'ab'
+                    response = self.send_raw(path, body, f'application/json; charset={charset}')
+                    self.assertEqual(response.status_code, 400)
+                    self.assertIn('JSON parse error', response.json()['detail'])
+
+    def test_size_and_depth_are_limited(self):
+        for path in self.PATHS:
+            with self.subTest(path=path):
+                self.assertEqual(self.send_raw(path, b' ' * (LimitedJSONParser.max_bytes + 1)).status_code, 413)
+                self.assertEqual(self.send_raw(path, b'[' * 100_000 + b']' * 100_000).status_code, 400)
+
+    def test_the_longest_possible_application_fits(self):
+        Question.objects.filter(community='vicegamers', type__in=Question.WITH_LENGTH).update(max_length=1000)
+        # The most bytes a character can take: an emoji written as two escapes.
+        response = self.apply(**{q.key: '\U0001f600' * 1000 for q in Question.objects.filter(
+            community='vicegamers', type__in=['short_text', 'long_text'])})
+        self.assertEqual(response.status_code, 201, response.content)
+
+    def test_a_long_arcade_run_fits(self):
+        self.assertGreater(RunParser.max_bytes, 200_000 * 50)
+
+
 class DiscordCallTests(TestCase):
     """The real calls, down to the request that would be sent."""
 
@@ -412,8 +496,35 @@ class DiscordCallTests(TestCase):
             call()
         return urlopen.call_args.args[0]
 
+    def test_sign_in_sends_the_right_apps_credentials(self):
+        arcade = {'VICE_ARCADE_CLIENT_ID': 'arcade-id', 'VICE_ARCADE_CLIENT_SECRET': 'arcade-secret'}
+        with mock.patch.dict(os.environ, arcade):
+            for extra, expected in [(('app-id', 'app-secret'), ('app-id', 'app-secret')),
+                                    ((), ('arcade-id', 'arcade-secret'))]:
+                request = self.sent(lambda: discord_api.exchange_code('c', 'https://a.example/', *extra))
+                body = parse_qs(request.data.decode())
+                self.assertEqual((body['client_id'][0], body['client_secret'][0]), expected)
+
+    def test_a_reply_cut_off_partway_is_an_outage(self):
+        def error(code, **read):
+            found = urllib.error.HTTPError('u', code, 'x', {}, io.BytesIO(b''))
+            found.read = mock.Mock(**read)
+            return found
+
+        cut_off = http.client.IncompleteRead(b'')
+        broken = mock.MagicMock()
+        broken.__enter__.return_value.read.side_effect = cut_off
+        with mock.patch.dict(os.environ, ENV):
+            for reply in [http.client.BadStatusLine('x'), error(404, side_effect=TimeoutError()),
+                          error(404, side_effect=cut_off), [broken]]:
+                with self.subTest(reply=reply), mock.patch('urllib.request.urlopen', side_effect=reply), \
+                     self.assertRaises(discord_api.DiscordUnavailable):
+                    discord_api.guild_member('10', PERSON, bot_token='t')
+            with mock.patch('urllib.request.urlopen', side_effect=error(502, return_value=b'null')), \
+                 self.assertRaises(discord_api.DiscordError):
+                discord_api.guild_member('10', PERSON, bot_token='t')
+
     def test_member_lookup_uses_the_shared_bot(self):
-        from applications import standing
         cache.clear()
         self.addCleanup(cache.clear)
         request = self.sent(lambda: standing.membership('vicecreators', PERSON))
@@ -421,7 +532,6 @@ class DiscordCallTests(TestCase):
         self.assertEqual(request.get_header('Authorization'), 'Bot bot-token')
 
     def test_member_lookup_reads_discords_own_error(self):
-        from applications import standing
         body = json.dumps({'message': 'Unknown Member', 'code': 10007}).encode()
         error = urllib.error.HTTPError('u', 404, 'Not Found', {}, io.BytesIO(body))
         cache.clear()

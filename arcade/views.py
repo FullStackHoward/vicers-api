@@ -24,6 +24,8 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from vicers.parsers import LimitedJSONParser
+
 from . import (
     alerts,
     announce,
@@ -111,6 +113,7 @@ class TokenExchangeView(APIView):
 
     authentication_classes = []
     permission_classes = []
+    parser_classes = [LimitedJSONParser]
 
     def post(self, request):
         payload = arcade_serializers.TokenExchangeSerializer(data=request.data)
@@ -168,6 +171,7 @@ class SessionView(APIView):
 
     authentication_classes = [ArcadeIdentity]
     permission_classes = []
+    parser_classes = [LimitedJSONParser]
 
     def post(self, request):
         player = require_player(request)
@@ -241,9 +245,16 @@ class AppearanceView(APIView):
         })
 
 
+class RunParser(LimitedJSONParser):
+    """A long run's input log is megabytes (see ScoreSubmitSerializer)."""
+
+    max_bytes = 16 * 1024 * 1024
+
+
 class ScoreSubmitView(APIView):
     authentication_classes = [ArcadeIdentity]
     permission_classes = []
+    parser_classes = [RunParser]
 
     def post(self, request):
         player = require_player(request)
@@ -312,6 +323,7 @@ class MyAlertsView(APIView):
 
     authentication_classes = [ArcadeIdentity]
     permission_classes = []
+    parser_classes = [LimitedJSONParser]
 
     def get(self, request):
         player = require_player(request)

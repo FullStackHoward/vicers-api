@@ -30,7 +30,7 @@ Discord Developer Portal, exactly as written, trailing slash included.
 | GET | `<community>/form/` | Public. Whether applications are open, the client id, and the questions if open. |
 | POST | `sign-in/` | `{code, redirect_uri}`. Returns `identity`, good for two hours, and the account. |
 | GET | `<community>/status/` | Where this person stands. |
-| POST | `<community>/apply/` | `{answers: {key: value}}`. Returns the same as `status/`. |
+| POST | `<community>/apply/` | `{form_version, answers: {key: value}}`. Returns the same as `status/`. |
 | POST | `<community>/withdraw/` | Closes the open application. Returns the same as `status/`. |
 
 `<community>` is `vicegamers` or `vicecreators`. The last three need the identity in an
@@ -38,7 +38,8 @@ Discord Developer Portal, exactly as written, trailing slash included.
 
 Errors are `{"error": code, "detail": sentence}`. The sentence is written for the
 applicant. A 401 means sign in again. `answers_need_fixing` adds `fields`, a message per
-question key. The page must include a hidden `leave_blank` field and send it as it is.
+question key. `form_changed` means staff edited the questions meanwhile: load the form
+again, keep what was typed, and send the new `form_version`. The page must include a hidden `leave_blank` field and send it as it is.
 
 In a `status/` response:
 
@@ -52,4 +53,7 @@ In a `status/` response:
 ## Limits
 
 30 sign-ins a minute per visitor, 30 requests a minute per person, and 5 applications a
-day per person in each community. The per-minute counts are kept per server process.
+day per person in each community. The per-minute counts are kept per server process. Request
+bodies are capped at 256 KB.
+
+When a Discord lookup fails, lookups pause for 10 seconds and everyone is unknown until then.

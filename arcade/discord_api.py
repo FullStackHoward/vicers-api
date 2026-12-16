@@ -11,6 +11,7 @@ membership check that cannot reach Discord must not conclude that anybody left.
 Callers get different exceptions so they can tell those apart.
 """
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -63,17 +64,22 @@ def _request(method, path, headers=None, body=None, form=False, timeout=None):
         with urllib.request.urlopen(request, timeout=timeout or conf.REQUEST_TIMEOUT_SECONDS) as response:
             payload = response.read()
     except urllib.error.HTTPError as error:
-        raw = error.read()
+        try:
+            raw = error.read()
+        except (OSError, http.client.HTTPException) as cut_off:
+            raise DiscordUnavailable(str(cut_off))
         try:
             parsed = json.loads(raw)
         except ValueError:
+            parsed = {}
+        if not isinstance(parsed, dict):
             parsed = {}
         raise DiscordError(
             parsed.get('message') or f'Discord returned {error.code}',
             status=error.code,
             code=parsed.get('code'),
         )
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
+    except (OSError, http.client.HTTPException) as error:
         raise DiscordUnavailable(str(error))
 
     if not payload:

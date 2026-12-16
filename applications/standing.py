@@ -8,8 +8,10 @@ apart from "no": None means unknown, and nothing is ever decided from it.
 
 import logging
 from dataclasses import dataclass
+from datetime import timedelta
 
 from django.core.cache import cache
+from django.utils import timezone
 
 from arcade import discord_api
 from community.models import Community
@@ -25,6 +27,11 @@ LOOKUP_TIMEOUT_SECONDS = 4
 # The status page asks repeatedly while someone joins.
 CACHE_SECONDS = 15
 
+# After a failed lookup, everyone is "unknown" for this long without asking again. Waiting
+# out a timeout on every request would tie up the whole API while Discord is down.
+PAUSE_SECONDS = 10
+PAUSED = 'applications.lookups_paused'
+
 
 @dataclass(frozen=True)
 class Membership:
@@ -37,6 +44,8 @@ ABSENT = Membership(False, False)
 
 
 def membership(community, discord_id, fresh=False):
+    if cache.get(PAUSED) or cache.get(f'{PAUSED}.{community}'):
+        return UNKNOWN
     key = f'applications.membership.{community}.{discord_id}'
     found = None if fresh else cache.get(key)
     if found is None:
@@ -52,6 +61,7 @@ def _look_up(community, discord_id):
             conf.guild_id(community), discord_id, bot_token=conf.bot_token(), timeout=LOOKUP_TIMEOUT_SECONDS)
     except discord_api.DiscordUnavailable as error:
         logger.warning('Applications: Discord did not answer a %s member lookup: %s', community, error)
+        cache.set(PAUSED, True, PAUSE_SECONDS)
         return UNKNOWN
     except discord_api.DiscordError as error:
         # Only these two mean "not in the server". A refused token or a wrong server id
@@ -59,6 +69,9 @@ def _look_up(community, discord_id):
         if error.code in (discord_api.UNKNOWN_MEMBER, discord_api.UNKNOWN_USER):
             return ABSENT
         logger.error('Applications: Discord refused a %s member lookup: %s', community, error)
+        # Rate limits and Discord's own errors affect both servers. A wrong id affects one.
+        everywhere = error.status == 429 or (error.status or 0) >= 500
+        cache.set(PAUSED if everywhere else f'{PAUSED}.{community}', True, PAUSE_SECONDS)
         return UNKNOWN
 
     settings = ApplicationSettings.for_community(community)
@@ -109,9 +122,13 @@ def standing(community, discord_id, fresh=False):
     mine = Application.objects.filter(community=community, discord_id=discord_id)
     # One community each way today. With more, accepted anywhere would count.
     [other] = [value for value in Community.values if value != community]
+    application = mine.open().first() or mine.first()
+    if application and application.closed_at:
+        # A remembered answer may be from before staff gave them the role.
+        fresh = fresh or application.closed_at > timezone.now() - timedelta(seconds=CACHE_SECONDS)
     return Standing(
         settings=ApplicationSettings.for_community(community),
-        application=mine.open().first() or mine.first(),
+        application=application,
         here=membership(community, discord_id, fresh),
         elsewhere=membership(other, discord_id, fresh),
     )

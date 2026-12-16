@@ -56,6 +56,7 @@ class SeedTests(TestCase):
 class SettingsTests(TestCase):
     def setUp(self):
         self.row = ApplicationSettings.for_community('vicegamers')
+        ApplicationSettings.objects.filter(community='vicecreators').update(verified_role_id=CHANNEL)
 
     def errors(self):
         try:
@@ -80,6 +81,19 @@ class SettingsTests(TestCase):
         self.assertEqual(self.errors(), set())
         with mock.patch.dict(os.environ, {'APPLICATIONS_CLIENT_SECRET': ' '}):
             self.assertEqual(self.errors(), {'intake_open'})
+
+    def test_intake_needs_both_communities_verified_roles(self):
+        self.fill()
+        self.row.intake_open = True
+        self.row.verified_role_id = ''
+        self.assertEqual(self.errors(), {'intake_open'})
+        self.row.verified_role_id = CHANNEL
+        ApplicationSettings.objects.filter(community='vicecreators').update(verified_role_id='')
+        self.assertEqual(self.errors(), {'intake_open'})
+
+    def test_verified_role_stays_while_the_other_community_is_open(self):
+        ApplicationSettings.objects.filter(community='vicecreators').update(intake_open=True)
+        self.assertEqual(self.errors(), {'verified_role_id'})
 
     def test_staff_roles_are_a_list_of_ids(self):
         for text in ['mods', f'{CHANNEL} {PERSON}', f'{CHANNEL},', '123']:
