@@ -56,4 +56,5 @@ In a `status/` response:
 day per person in each community. The per-minute counts are kept per server process. Request
 bodies are capped at 256 KB.
 
-When a Discord lookup fails, lookups pause for 10 seconds and everyone is unknown until then.
+When a Discord lookup fails, lookups pause for 10 seconds. Until then, anyone not looked up
+in the last 15 seconds is unknown.

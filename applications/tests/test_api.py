@@ -310,6 +310,16 @@ class StatusTests(ApiCase):
                 self.assertEqual(self.lookups.call_count, 1)
                 Application.objects.update(status='withdrawn', closed_at=timezone.now() - timedelta(hours=1))
 
+    def test_a_pause_does_not_forget_members(self):
+        for community, accepted in [('vicegamers', 'here'), ('vicecreators', 'elsewhere')]:
+            with self.subTest(accepted=accepted):
+                cache.clear()
+                self.servers = {'vicegamers': None, 'vicecreators': None, community: [VERIFIED[community]]}
+                self.assertEqual(self.status()['accepted'], accepted)
+                cache.set(standing.PAUSED, True)
+                self.assertEqual(self.pick('accepted', 'can_apply', 'discord_url'), (accepted, False, DISCORD_LINK))
+                self.refused(self.apply(), 409, 'already_accepted')
+
     def test_a_wrong_server_id_only_affects_that_community(self):
         self.servers = {'vicegamers': discord_api.DiscordError('Unknown Guild', status=404, code=10004),
                         'vicecreators': [VERIFIED['vicecreators']]}
@@ -392,7 +402,9 @@ class ApplyTests(ApiCase):
 
     def test_one_open_application_per_community(self):
         self.assertEqual(self.apply().status_code, 201)
+        self.lookups.reset_mock()
         self.refused(self.apply(), 409, 'already_open')
+        self.lookups.assert_not_called()
         application('vicecreators')
         self.assertEqual(Application.objects.count(), 2)
 
@@ -429,7 +441,9 @@ class ApplyTests(ApiCase):
         for _ in range(views.DAILY_LIMIT):
             self.assertEqual(self.apply().status_code, 201)
             self.assertEqual(self.post('vicegamers/withdraw').status_code, 200)
+        self.lookups.reset_mock()
         self.refused(self.apply(), 429, 'daily_limit')
+        self.lookups.assert_not_called()
         Application.objects.update(created_at=timezone.now() - timedelta(days=2))
         self.assertEqual(self.apply().status_code, 201)
 

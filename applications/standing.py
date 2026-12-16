@@ -27,8 +27,8 @@ LOOKUP_TIMEOUT_SECONDS = 4
 # The status page asks repeatedly while someone joins.
 CACHE_SECONDS = 15
 
-# After a failed lookup, everyone is "unknown" for this long without asking again. Waiting
-# out a timeout on every request would tie up the whole API while Discord is down.
+# After a failed lookup, nobody new is looked up for this long. Waiting out a timeout on
+# every request would tie up the whole API while Discord is down.
 PAUSE_SECONDS = 10
 PAUSED = 'applications.lookups_paused'
 
@@ -44,14 +44,16 @@ ABSENT = Membership(False, False)
 
 
 def membership(community, discord_id, fresh=False):
+    """`fresh` asks again rather than trust a remembered "not accepted"."""
+    key = f'applications.membership.{community}.{discord_id}'
+    remembered = cache.get(key)
+    if remembered and (remembered.accepted or not fresh):
+        return remembered
     if cache.get(PAUSED) or cache.get(f'{PAUSED}.{community}'):
         return UNKNOWN
-    key = f'applications.membership.{community}.{discord_id}'
-    found = None if fresh else cache.get(key)
-    if found is None:
-        found = _look_up(community, discord_id)
-        if found != UNKNOWN:
-            cache.set(key, found, CACHE_SECONDS)
+    found = _look_up(community, discord_id)
+    if found != UNKNOWN:
+        cache.set(key, found, CACHE_SECONDS)
     return found
 
 
@@ -123,7 +125,7 @@ def standing(community, discord_id, fresh=False):
     # One community each way today. With more, accepted anywhere would count.
     [other] = [value for value in Community.values if value != community]
     application = mine.open().first() or mine.first()
-    if application and application.closed_at:
+    if application and application.status in (ApplicationStatus.APPROVED, ApplicationStatus.WAIVED):
         # A remembered answer may be from before staff gave them the role.
         fresh = fresh or application.closed_at > timezone.now() - timedelta(seconds=CACHE_SECONDS)
     return Standing(

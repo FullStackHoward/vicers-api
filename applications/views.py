@@ -222,17 +222,18 @@ class ApplyView(ApplicationsView):
         if errors:
             raise Refused(400, 'answers_need_fixing', 'Some answers need another look.', fields=errors)
 
-        current = standing(community, person.discord_id, fresh=True)
-        if current.has_open_application:
+        # Before asking Discord, so sending the same application over and over costs it nothing.
+        mine = Application.objects.filter(community=community, discord_id=person.discord_id)
+        if mine.open().exists():
             raise already_open()
+        if mine.filter(created_at__gt=timezone.now() - timedelta(days=1)).count() >= DAILY_LIMIT:
+            raise Refused(429, 'daily_limit', 'You have applied several times today. Please try again tomorrow.')
+
+        current = standing(community, person.discord_id, fresh=True)
         if current.accepted:
             raise Refused(409, 'already_accepted', 'You are already accepted, so there is no need to apply.')
         if current.unsure:
             raise discord_unavailable()
-
-        mine = Application.objects.filter(community=community, discord_id=person.discord_id)
-        if mine.filter(created_at__gt=timezone.now() - timedelta(days=1)).count() >= DAILY_LIMIT:
-            raise Refused(429, 'daily_limit', 'You have applied several times today. Please try again tomorrow.')
 
         flags, staff_flags = flags_for(community, person.discord_id, values)
         try:
