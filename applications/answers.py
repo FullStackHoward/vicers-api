@@ -6,6 +6,7 @@ The server decides what was visible: it walks the questions in order, checks eac
 question that was not on screen. The browser's own checks are a convenience only.
 """
 
+import hashlib
 import unicodedata
 from functools import lru_cache
 from zoneinfo import available_timezones
@@ -110,6 +111,15 @@ def clean_answers(questions, submitted):
         if not is_empty(value):
             values[question.key] = value
     return values, errors
+
+
+def form_version(questions):
+    """
+    Names the exact questions and wording on show. The page sends it back with the
+    answers, so nobody's yes is stored against a question they never saw.
+    """
+    shown = ','.join(f'{question.key}:{question.version}' for question in questions)
+    return hashlib.sha256(shown.encode()).hexdigest()[:16]
 
 
 def snapshot(questions, values):

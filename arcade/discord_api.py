@@ -11,6 +11,7 @@ membership check that cannot reach Discord must not conclude that anybody left.
 Callers get different exceptions so they can tell those apart.
 """
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -63,17 +64,22 @@ def _request(method, path, headers=None, body=None, form=False, timeout=None):
         with urllib.request.urlopen(request, timeout=timeout or conf.REQUEST_TIMEOUT_SECONDS) as response:
             payload = response.read()
     except urllib.error.HTTPError as error:
-        raw = error.read()
+        try:
+            raw = error.read()
+        except (OSError, http.client.HTTPException) as cut_off:
+            raise DiscordUnavailable(str(cut_off))
         try:
             parsed = json.loads(raw)
         except ValueError:
+            parsed = {}
+        if not isinstance(parsed, dict):
             parsed = {}
         raise DiscordError(
             parsed.get('message') or f'Discord returned {error.code}',
             status=error.code,
             code=parsed.get('code'),
         )
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
+    except (OSError, http.client.HTTPException) as error:
         raise DiscordUnavailable(str(error))
 
     if not payload:
@@ -85,20 +91,21 @@ def _request(method, path, headers=None, body=None, form=False, timeout=None):
         raise DiscordError('Discord returned a body that is not JSON')
 
 
-def exchange_code(code, redirect_uri):
+def exchange_code(code, redirect_uri, client_id=None, client_secret=None):
     """
     Swap the sign-in page's OAuth code for an access token.
 
     `redirect_uri` has to be the exact one the browser was sent back to, or
     Discord refuses the exchange. The client secret is used here and nowhere
-    else, and never leaves the server.
+    else, and never leaves the server. The arcade's app is the default; the
+    applications app passes its own.
     """
     payload = _request(
         'POST',
         '/oauth2/token',
         body={
-            'client_id': conf.client_id(),
-            'client_secret': conf.client_secret(),
+            'client_id': client_id or conf.client_id(),
+            'client_secret': client_secret or conf.client_secret(),
             'grant_type': 'authorization_code',
             'code': code,
             'redirect_uri': redirect_uri,
@@ -127,18 +134,20 @@ def current_user(access_token):
     )
 
 
-def guild_member(guild_id, discord_user_id):
+def guild_member(guild_id, discord_user_id, bot_token=None, timeout=None):
     """
     The player's membership of a server, or DiscordError with UNKNOWN_MEMBER.
 
     Asked with the Vice Arcade bot's token rather than the player's, so sign-in
     needs only the `identify` scope. Looking one member up over REST needs no
-    gateway intent, only that the bot is in the server.
+    gateway intent, only that the bot is in the server. Another bot's token can be
+    passed for a server this one is not in.
     """
     return _request(
         'GET',
         f'/guilds/{urllib.parse.quote(str(guild_id))}/members/{urllib.parse.quote(str(discord_user_id))}',
-        headers={'Authorization': f'Bot {conf.bot_token()}'},
+        headers={'Authorization': f'Bot {bot_token or conf.bot_token()}'},
+        timeout=timeout,
     )
 
 
