@@ -80,10 +80,10 @@ class ApplicationAdmin(admin.ModelAdmin):
     actions = ['close_never_joined', 'erase_answers']
     fields = [
         'community', 'discord_username', 'discord_id', 'status', 'answer_list', 'flag_list', 'staff_flag_list',
-        'created_at', 'joined_at', 'closed_at', 'decided_by', 'decision_reason', 'staff_note', 'vote_snapshot',
-        'thread_id', 'thread_posted_at', 'erased_at',
+        'question_list', 'created_at', 'joined_at', 'closed_at', 'decided_by', 'decision_reason', 'staff_note',
+        'vote_snapshot', 'thread_id', 'thread_posted_at', 'post_removed_at', 'erased_at',
     ]
-    readonly_fields = ['answer_list', 'flag_list', 'staff_flag_list']
+    readonly_fields = ['answer_list', 'flag_list', 'staff_flag_list', 'question_list']
 
     def has_add_permission(self, request):
         return False
@@ -101,6 +101,11 @@ class ApplicationAdmin(admin.ModelAdmin):
     def answer_list(self, obj):
         return format_html_join('', '<p><strong>{}</strong><br>{}</p>',
                                 ((entry['label'], entry['display']) for entry in obj.answers)) or '-'
+
+    @admin.display(description='Staff questions')
+    def question_list(self, obj):
+        return format_html_join('', '<p><strong>{}</strong><br>{}</p>',
+                                ((q.text, q.answer or 'Not answered.') for q in obj.questions.all())) or '-'
 
     @admin.display(description='Flags')
     def flag_list(self, obj):
@@ -121,7 +126,9 @@ class ApplicationAdmin(admin.ModelAdmin):
             now = timezone.now()
             # Checked in the update itself, in case the bot records a join at the same moment.
             changed = Application.objects.never_joined().filter(pk=application.pk).update(
-                status=ApplicationStatus.WITHDRAWN, closed_at=now, updated_at=now)
+                status=ApplicationStatus.WITHDRAWN, closed_at=now, updated_at=now,
+                decision_reason='You had not joined our Discord server, so staff closed this application. '
+                                'You are welcome to apply again.')
             if changed:
                 self.log_change(request, application, 'Closed as withdrawn: never joined.')
                 closed += 1

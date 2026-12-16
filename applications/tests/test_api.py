@@ -408,6 +408,12 @@ class ApplyTests(ApiCase):
         application('vicecreators')
         self.assertEqual(Application.objects.count(), 2)
 
+    def test_sending_again_after_a_lost_reply_says_it_went_through(self):
+        self.assertEqual(self.apply().status_code, 201)
+        self.refused(self.post('vicegamers/apply', {'form_version': 'old', 'answers': ANSWERS}), 409, 'already_open')
+        ApplicationSettings.objects.update(intake_open=False)
+        self.refused(self.apply(), 409, 'already_open')
+
     def test_two_sent_at_once(self):
         real = views.standing
 

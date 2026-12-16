@@ -4,6 +4,7 @@ from unittest import mock
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 
+from applications.models import ApplicationSettings, Question
 from botconfig.models import MinecraftRealm
 
 BOT_SECRET = 'test-bot-secret'
@@ -59,7 +60,7 @@ class BotConfigEndpointTests(EnvMixin, TestCase):
     def test_no_row_gives_a_null_section(self):
         response = self.get(community='vicegamers')
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {'community': 'vicegamers', 'minecraft': None})
+        self.assertIsNone(response.json()['minecraft'])
 
     def test_stored_values_are_returned(self):
         MinecraftRealm.objects.create(
@@ -83,6 +84,36 @@ class BotConfigEndpointTests(EnvMixin, TestCase):
 
     def test_response_is_not_cached(self):
         self.assertEqual(self.get(community='vicegamers')['Cache-Control'], 'no-store')
+
+
+class ApplicationSectionTests(EnvMixin, TestCase):
+    def section(self, community='vicegamers', **changes):
+        ApplicationSettings.objects.filter(community=community).update(**changes)
+        return self.client.get(URL, {'community': community}, **bot_headers()).json()['applications']
+
+    def test_settings_are_returned_for_that_community_only(self):
+        section = self.section(forum_channel_id=CHANNEL, verified_role_id=CHANNEL,
+                               staff_role_ids='111111111111111111, 222222222222222222')
+        self.assertEqual(section['forum_channel_id'], CHANNEL)
+        self.assertEqual(section['staff_role_ids'], ['111111111111111111', '222222222222222222'])
+        self.assertEqual((section['reminder_hours'], section['kick_hours']), (8, 24))
+        other = self.section('vicecreators')
+        self.assertEqual((other['forum_channel_id'], other['staff_role_ids']), ('', []))
+
+    def test_everything_starts_off(self):
+        section = self.section()
+        self.assertEqual([section[name] for name in ('accepting', 'reminders_on', 'kicks_on')], [False] * 3)
+
+    def test_nobody_is_reminded_or_removed_while_they_cannot_apply(self):
+        on = {'intake_open': True, 'reminders_on': True, 'kicks_on': True}
+        section = self.section(**on)
+        self.assertTrue(section['accepting'] and section['reminders_on'] and section['kicks_on'])
+        self.assertFalse(self.section(**{**on, 'reminders_on': False})['kicks_on'])
+        section = self.section(**{**on, 'intake_open': False})
+        self.assertFalse(section['reminders_on'] or section['kicks_on'])
+        Question.objects.update(active=False)
+        section = self.section(**on)
+        self.assertFalse(section['accepting'] or section['reminders_on'] or section['kicks_on'])
 
 
 class MinecraftRealmModelTests(TestCase):

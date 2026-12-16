@@ -25,9 +25,9 @@ from community.models import Community
 from vicers.parsers import LimitedJSONParser
 
 from . import conf, identity
-from .answers import clean_answers, form_version, snapshot
+from .answers import CleanTextField, clean_answers, form_version, snapshot
 from .flags import flags_for
-from .models import Application, ApplicationSettings, ApplicationStatus
+from .models import MAX_ANSWER_LENGTH, Application, ApplicationSettings, ApplicationStatus
 from .standing import standing
 from .throttles import ApplicantThrottle, VisitorThrottle
 
@@ -177,6 +177,7 @@ def account(applicant):
 def describe(applicant, current):
     """Everything the page shows about where this person stands."""
     application = current.application
+    question = application and application.waiting_question()
     return {
         'account': account(applicant),
         'accepting': current.settings.accepting,
@@ -189,7 +190,8 @@ def describe(applicant, current):
             'open': application.is_open,
             'submitted_at': application.created_at,
             'closed_at': application.closed_at,
-            'reason': application.decision_reason,
+            'reason': question.text if question else application.decision_reason,
+            'question': question and {'id': question.pk, 'text': question.text, 'asked_at': question.asked_at},
         },
     }
 
@@ -202,6 +204,13 @@ class StatusView(ApplicationsView):
 class ApplyView(ApplicationsView):
     def post(self, request, community):
         person = request.user
+        # First, so someone sending again after a lost reply hears that it did go through,
+        # whatever has changed since. Also before asking Discord, so sending the same
+        # application over and over costs it nothing.
+        mine = Application.objects.filter(community=community, discord_id=person.discord_id)
+        if mine.open().exists():
+            raise already_open()
+
         settings = ApplicationSettings.for_community(community)
         if not settings.accepting:
             raise Refused(403, 'closed', f'{settings.get_community_display()} is not accepting applications right now.')
@@ -222,10 +231,6 @@ class ApplyView(ApplicationsView):
         if errors:
             raise Refused(400, 'answers_need_fixing', 'Some answers need another look.', fields=errors)
 
-        # Before asking Discord, so sending the same application over and over costs it nothing.
-        mine = Application.objects.filter(community=community, discord_id=person.discord_id)
-        if mine.open().exists():
-            raise already_open()
         if mine.filter(created_at__gt=timezone.now() - timedelta(days=1)).count() >= DAILY_LIMIT:
             raise Refused(429, 'daily_limit', 'You have applied several times today. Please try again tomorrow.')
 
@@ -255,6 +260,39 @@ class ApplyView(ApplicationsView):
 
 def already_open():
     return Refused(409, 'already_open', 'You already have an open application here.')
+
+
+class AnswerSerializer(serializers.Serializer):
+    question = serializers.IntegerField()
+    answer = CleanTextField(allow_blank=True)
+
+
+class AnswerView(ApplicationsView):
+    """The applicant answers what staff asked, and the application goes back to staff."""
+
+    def post(self, request, community):
+        sent = AnswerSerializer(data=request.data)
+        sent.is_valid(raise_exception=True)
+        answer = sent.validated_data['answer']
+        if not answer:
+            raise Refused(400, 'answer_needs_fixing', 'Please write an answer first.')
+        if len(answer) > MAX_ANSWER_LENGTH:
+            raise Refused(400, 'answer_needs_fixing', f'Keep this to {MAX_ANSWER_LENGTH} characters or fewer.')
+
+        with transaction.atomic():
+            application = Application.objects.select_for_update().open().filter(
+                community=community, discord_id=request.user.discord_id).first()
+            question = application and application.waiting_question()
+            # The id says which question they were reading, in case staff have asked another.
+            if not question or question.pk != sent.validated_data['question']:
+                raise Refused(409, 'question_changed',
+                              'That question is not waiting for an answer any more. Reload the page to see where things stand.')
+            question.answer = answer
+            question.answered_at = timezone.now()
+            question.save(update_fields=['answer', 'answered_at'])
+            application.status = ApplicationStatus.IN_REVIEW
+            application.save(update_fields=['status', 'updated_at'])
+        return Response(describe(request.user, standing(community, request.user.discord_id)))
 
 
 class WithdrawView(ApplicationsView):

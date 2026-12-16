@@ -61,6 +61,11 @@ def bot_token():
     return _required('DISCORD_BOT_TOKEN')
 
 
+def bot_secret():
+    """What the Vice Verify Bot sends to prove itself. Blank means nobody gets in."""
+    return _optional('APPLICATIONS_BOT_SECRET')
+
+
 def guild_id(community):
     return _required(GUILD_ID_NAMES[community])
 

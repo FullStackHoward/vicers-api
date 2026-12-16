@@ -10,13 +10,14 @@ Questions, flag rules, switches, links and Discord ids are edited in Django admi
 ## Environment
 
 Added to the API's server `.env`. Nothing here is read at import time. Admin will not
-let anyone switch applications on until the first three are set.
+let anyone switch applications on until the first four are set.
 
 | Variable | What it is |
 |---|---|
-| `APPLICATIONS_CLIENT_ID` | The sign-in application's id. Public. |
-| `APPLICATIONS_CLIENT_SECRET` | Secret. Used only to exchange a sign-in code. |
+| `APPLICATIONS_CLIENT_ID` | The client id of the Discord application people sign in through. Public. |
+| `APPLICATIONS_CLIENT_SECRET` | Secret. That application's OAuth2 client secret, not its bot token. Used only to exchange a sign-in code. |
 | `APPLICATIONS_SIGNING_KEY` | Secret. Signs the token that names an applicant. Any long random text used nowhere else. |
+| `APPLICATIONS_BOT_SECRET` | Secret. What Vice Verify Bot sends to prove itself. Any long random text used nowhere else, and the same in the bot's `.env`. |
 | `APPLICATIONS_REDIRECT_URIS` | Optional. Comma-separated pages sign-in may return to. Defaults to `/apply/` on both sites, with and without `www`. |
 | `DISCORD_BOT_TOKEN`, `VG_GUILD_ID`, `VC_GUILD_ID` | Already present. Look up whether someone is in each server and which roles they have. |
 
@@ -31,9 +32,10 @@ Discord Developer Portal, exactly as written, trailing slash included.
 | POST | `sign-in/` | `{code, redirect_uri}`. Returns `identity`, good for two hours, and the account. |
 | GET | `<community>/status/` | Where this person stands. |
 | POST | `<community>/apply/` | `{form_version, answers: {key: value}}`. Returns the same as `status/`. |
+| POST | `<community>/answer/` | `{question: id, answer}`. Answers what staff asked. Returns the same as `status/`. |
 | POST | `<community>/withdraw/` | Closes the open application. Returns the same as `status/`. |
 
-`<community>` is `vicegamers` or `vicecreators`. The last three need the identity in an
+`<community>` is `vicegamers` or `vicecreators`. The last four need the identity in an
 `X-Applicant-Identity` header.
 
 Errors are `{"error": code, "detail": sentence}`. The sentence is written for the
@@ -49,11 +51,51 @@ In a `status/` response:
 - `discord_url` is only there for someone with an open application or already accepted.
   Nobody else is given it, so nobody skips the application.
 - `reason` is the one the applicant may read. Flags and staff notes are never returned.
+- While the status is `needs_info`, `question` is `{id, text, asked_at}` and `reason` repeats
+  its text. Otherwise `question` is null. Send the `id` back with the answer. A 409
+  `question_changed` means staff asked something else meanwhile: load the status again.
+
+## For the bot
+
+Under `bot/`, for Vice Verify Bot only, with `APPLICATIONS_BOT_SECRET` in an `X-Bot-Secret`
+header. The other bots' shared secret does not work here. Channels, roles, hours and
+switches are in the `applications` section of `/api/bot-config/`.
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `bot/<community>/applications/` | Everything that may still need something done: open applications, and closed ones whose post is still up. |
+| GET | `bot/people/?discord_id=…&discord_id=…` | Up to 100 people: whether each has an open application in either community, and when one last closed. |
+| POST | `bot/people/<discord id>/waive/` | `{decided_by?}`. Closes their open applications in both communities, because they got in another way. |
+| POST | `bot/applications/<id>/joined/` | They are in the server. |
+| POST | `bot/applications/<id>/posted/` | `{thread_id, message_id, replaces?}`. The post is up. |
+| POST | `bot/applications/<id>/post-removed/` | `{thread_id}`. The post is gone. |
+| POST | `bot/applications/<id>/ask/` | `{request_id, asked_by, text}`. Staff need to know more. |
+| POST | `bot/questions/<id>/relayed/` | The answer was passed on to staff. |
+| POST | `bot/applications/<id>/decide/` | `{decision: approved or denied, decided_by, reason?, staff_note?, votes?: {yes, no}}`. |
+
+Rules the bot has to keep:
+
+- **`staff_only_flags` never go on the post.** Members can read it.
+- **Only a 200 with `has_open_application: false` means someone has not applied.** A
+  timeout, a 403 or any other answer means unknown, and nobody is removed on unknown.
+- Repeat a write until it gets an answer. `changed: false` means it was already done. A
+  409 includes the `application` as it stands and will not succeed by repeating it.
+- A decision a staff member makes once is recorded once. If someone else decided first,
+  or the applicant withdrew, the answer is 409 `already_closed`: tell staff.
+- `request_id` is the bot's own name for one staff question, such as the Discord
+  interaction's id. The same one again is the same question.
+- A question with `answered_at` and no `relayed_at` still has to be passed on.
+- `post_should_go` means remove the post now: the decision is old enough, or the answers
+  were erased. Report it with `post-removed/`.
+- A second post has to name the first in `replaces`.
+- The API does not know who is in the server or verified. Refusing to approve someone who
+  left, or to deny someone already verified, is up to the bot. So is calling `waive/` for a
+  verified member who has an open application.
 
 ## Limits
 
 30 sign-ins a minute per visitor, 30 requests a minute per person, and 5 applications a
-day per person in each community. The per-minute counts are kept per server process. Request
+day per person in each community. The bot's endpoints have no rate limit. The per-minute counts are kept per server process. Request
 bodies are capped at 256 KB.
 
 When a Discord lookup fails, lookups pause for 10 seconds. Until then, anyone not looked up

@@ -2,16 +2,18 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from applications.models import ApplicationSettings
 from community.models import Community
 
 from .models import MinecraftRealm
 from .permissions import IsConfigBot
-from .serializers import MinecraftRealmSerializer
+from .serializers import ApplicationSettingsSerializer, MinecraftRealmSerializer
 
 
 class BotConfigView(APIView):
     """
-    Every runtime config section the bots read (today ViceCraft Bot), for one community.
+    Every runtime config section the bots read (ViceCraft Bot and Vice Verify Bot), for one
+    community.
 
     Contract: changes are additive. The bot ignores keys it does not know, and
     reads a missing or null key as "no config for that feature".
@@ -32,9 +34,12 @@ class BotConfigView(APIView):
 
         realm = MinecraftRealm.objects.filter(community=community).first()
 
+        applications = ApplicationSettings.objects.filter(community=community).first()
+
         response = Response({
             'community': community,
             'minecraft': MinecraftRealmSerializer(realm).data if realm else None,
+            'applications': ApplicationSettingsSerializer(applications).data if applications else None,
         })
         response['Cache-Control'] = 'no-store'
         return response
