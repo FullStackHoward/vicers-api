@@ -25,6 +25,7 @@ INSTALLED_APPS = [
     'creators',
     'arcade',
     'botconfig',
+    'applications',
 ]
 
 MIDDLEWARE = [
