@@ -22,6 +22,20 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    # The version the server runs. Nothing outside this job can reach it.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-not-a-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     # Throwaway values. These four are read at import time, so nothing runs
     # without them; the tests never use them to reach Discord.
     env:
@@ -47,8 +61,22 @@ jobs:
       - name: Check for missing migrations
         run: python manage.py makemigrations --check --dry-run
 
-      - name: Run the tests
+      - name: Run the tests on SQLite
         run: python manage.py test
+
+      # PostgreSQL refuses things SQLite lets through, so the tests run again on
+      # it, with the settings the server uses. The driver is not in
+      # requirements.txt; the server has its own copy.
+      - name: Run the tests on PostgreSQL
+        env:
+          DJANGO_SETTINGS_MODULE: vicers.settings.production
+          DB_NAME: vicers
+          DB_USER: postgres
+          DB_PASSWORD: ci-only-not-a-password
+          DB_HOST: 127.0.0.1
+        run: |
+          pip install 'psycopg[binary]==3.3.10'
+          python manage.py test
 
   deploy:
     needs: test
