@@ -57,7 +57,7 @@ from .permissions import ArcadeIdentity, IsBot, require_player
 
 # The refusal copy the spec specifies, keyed by the gate's reason.
 GATE_COPY = {
-    'wrong_guild': 'Vice Arcade is for Vice Gamers members. Apply at discord.vicers.net.',
+    'wrong_guild': 'Vice Arcade is for Vice Gamers members. Apply at https://vicegamers.com/apply/.',
     'member_pending': 'Finish joining Vice Gamers in Discord first, then sign in again.',
 }
 

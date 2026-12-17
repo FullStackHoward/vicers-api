@@ -107,7 +107,8 @@ class TokenExchangeTests(ApiMixin, TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()['error'], 'wrong_guild')
-        self.assertIn('discord.vicers.net', response.json()['detail'])
+        self.assertIn('https://vicegamers.com/apply/', response.json()['detail'])
+        self.assertNotIn('discord.vicers.net', response.json()['detail'])
 
     def test_a_redirect_that_is_not_the_arcade_is_refused_before_discord_is_called(self):
         response, exchanged = self.sign_in({'code': 'abc', 'redirect_uri': 'https://evil.example/'})
