@@ -65,6 +65,44 @@ class MembershipGateTests(ArcadeEnvMixin, TestCase):
             self.confirm(return_value={'user': {'id': 'player'}, 'pending': True})
         self.assertEqual(caught.exception.reason, 'member_pending')
 
+    def set_roles(self, verified='300000000000000001', staff=''):
+        from applications.models import ApplicationSettings
+        ApplicationSettings.objects.filter(community='vicegamers').update(
+            verified_role_id=verified, staff_role_ids=staff)
+
+    def test_a_verified_member_passes(self):
+        self.set_roles()
+        location, _ = self.confirm(return_value={'user': {'id': 'player'}, 'pending': False,
+                                                 'roles': ['999', '300000000000000001']})
+        self.assertEqual(location, HERE)
+
+    def test_staff_without_the_verified_role_pass(self):
+        self.set_roles(staff='300000000000000002, 300000000000000003')
+        location, _ = self.confirm(return_value={'user': {'id': 'player'}, 'pending': False,
+                                                 'roles': ['300000000000000003']})
+        self.assertEqual(location, HERE)
+
+    def test_someone_waiting_to_be_accepted_is_refused(self):
+        # Applicants join first and wait in the server without the verified role.
+        self.set_roles(staff='300000000000000002')
+        for roles in ([], ['999'], None):
+            with self.subTest(roles=roles), self.assertRaises(play.GateRefused) as caught:
+                self.confirm(return_value={'user': {'id': 'player'}, 'pending': False, 'roles': roles})
+            self.assertEqual(caught.exception.reason, 'not_verified')
+
+    def test_the_rules_screen_is_still_named_before_the_role(self):
+        self.set_roles()
+        with self.assertRaises(play.GateRefused) as caught:
+            self.confirm(return_value={'user': {'id': 'player'}, 'pending': True, 'roles': []})
+        self.assertEqual(caught.exception.reason, 'member_pending')
+
+    def test_without_a_verified_role_in_settings_membership_is_the_gate(self):
+        self.set_roles(verified='', staff='300000000000000002')
+        with self.assertLogs('arcade.play', level='WARNING') as logged:
+            location, _ = self.confirm(return_value={'user': {'id': 'player'}, 'pending': False, 'roles': []})
+        self.assertEqual(location, HERE)
+        self.assertIn('verified role is not set', logged.output[0])
+
     def test_discord_being_down_is_not_read_as_a_refusal(self):
         # The caller fails closed on this; the gate must not turn it into "not a
         # member", which would tell a member to go and apply.

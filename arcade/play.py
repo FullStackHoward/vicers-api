@@ -13,6 +13,8 @@ user id through Discord, and the user id the browser sends is ignored.
 import secrets
 from datetime import timedelta
 
+import logging
+
 from django.core import signing
 from django.db import transaction
 from django.utils import timezone
@@ -132,9 +134,31 @@ def read_session_token(token):
     return session_id
 
 
+logger = logging.getLogger(__name__)
+
+
+def accepted_roles():
+    """
+    The roles that mean someone was let in to Vice Gamers: the verified role and the
+    staff roles from its application settings. Empty when the verified role is not set.
+    """
+    from applications.models import ApplicationSettings
+    from community.models import Community
+
+    settings = ApplicationSettings.objects.filter(community=Community.VICE_GAMERS).first()
+    if not settings or not settings.verified_role_id:
+        return set()
+    return settings.accepted_roles
+
+
 def confirm_member(discord_user_id):
     """
-    The membership gate: the player has to be in Vice Gamers right now.
+    The membership gate: the player has to be in Vice Gamers right now, and accepted.
+
+    People now apply first and wait in the server's waiting room until staff accept
+    them, so being in the server is not enough: they also need the verified role (or a
+    staff role). Until the verified role is set in the application settings, membership
+    alone is the gate, as before.
 
     Asked of Discord at sign-in and again before every run, so somebody who has
     left cannot keep playing on an identity issued while they were still in.
@@ -154,6 +178,13 @@ def confirm_member(discord_user_id):
     # will not let them talk yet, so neither does the arcade.
     if member.get('pending'):
         raise GateRefused('member_pending')
+
+    roles = accepted_roles()
+    if not roles:
+        logger.warning('Arcade: the Vice Gamers verified role is not set in the application settings, '
+                       'so anyone in the server can play.')
+    elif not roles.intersection(member.get('roles') or []):
+        raise GateRefused('not_verified')
 
     return {'guild_id': conf.guild_id(), 'channel_id': ''}
 

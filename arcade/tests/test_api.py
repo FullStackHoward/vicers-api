@@ -110,6 +110,16 @@ class TokenExchangeTests(ApiMixin, TestCase):
         self.assertIn('https://vicegamers.com/apply/', response.json()['detail'])
         self.assertNotIn('discord.vicers.net', response.json()['detail'])
 
+    def test_someone_not_yet_accepted_is_told_to_check_their_application(self):
+        from applications.models import ApplicationSettings
+        ApplicationSettings.objects.filter(community='vicegamers').update(verified_role_id='300000000000000001')
+        response, _ = self.sign_in(member={'user': {'id': '555'}, 'pending': False, 'roles': []})
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()['error'], 'not_verified')
+        self.assertIn('once staff accept your Vice Gamers application', response.json()['detail'])
+        self.assertIn('https://vicegamers.com/apply/', response.json()['detail'])
+
     def test_a_redirect_that_is_not_the_arcade_is_refused_before_discord_is_called(self):
         response, exchanged = self.sign_in({'code': 'abc', 'redirect_uri': 'https://evil.example/'})
 
@@ -163,6 +173,16 @@ class GateEndpointTests(ApiMixin, TestCase):
         self.assertEqual(response.json()['error'], 'wrong_guild')
         self.assertIn('https://vicegamers.com/apply/', response.json()['detail'])
         self.assertNotIn('discord.vicers.net', response.json()['detail'])
+        self.assertEqual(PlaySession.objects.count(), 0)
+
+    def test_someone_not_yet_accepted_cannot_start_a_run(self):
+        from applications.models import ApplicationSettings
+        ApplicationSettings.objects.filter(community='vicegamers').update(verified_role_id='300000000000000001')
+        response = self.post_session(member={'user': {'id': 'player'}, 'pending': False, 'roles': []})
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()['error'], 'not_verified')
+        self.assertIn('https://vicegamers.com/apply/', response.json()['detail'])
         self.assertEqual(PlaySession.objects.count(), 0)
 
     def test_a_member_still_on_the_rules_screen_is_told_to_finish_joining(self):
