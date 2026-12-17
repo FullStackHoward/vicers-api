@@ -84,12 +84,6 @@ class ApplicationSettings(models.Model):
         'applications forum id', max_length=20, blank=True, validators=[snowflake],
         help_text='Only verified members and staff should see this forum.',
     )
-    staff_log_channel_id = models.CharField(max_length=20, blank=True, validators=[snowflake])
-    chat_channel_id = models.CharField(
-        'main chat channel id', max_length=20, blank=True, validators=[snowflake],
-        help_text='Members\' main chat. The bot welcomes approved applicants here and says who was denied, '
-                  'with the reason if staff gave one. Blank means neither is posted.',
-    )
 
     verified_role_id = models.CharField(
         max_length=20, blank=True, validators=[snowflake],
@@ -182,7 +176,6 @@ class ApplicationSettings(models.Model):
             if not self.intake_open:
                 errors.setdefault('reminders_on', []).append('Nobody can be told to apply while applications are closed.')
         if self.kicks_on:
-            self._require(errors, 'kicks_on', ['staff_log_channel_id'])
             if not self.reminders_on:
                 errors.setdefault('kicks_on', []).append('Turn reminders on first. Nobody is removed without one.')
         if self.kick_hours is not None and self.reminder_hours is not None and self.kick_hours <= self.reminder_hours:
