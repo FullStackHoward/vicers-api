@@ -67,7 +67,7 @@ class SettingsTests(TestCase):
         return set()
 
     def fill(self):
-        self.row.rules_url = self.row.discord_url = 'https://example.com/'
+        self.row.discord_url = 'https://example.com/'
         self.row.apply_channel_id = self.row.verified_role_id = CHANNEL
 
     def test_switches_need_their_settings_first(self):
@@ -356,3 +356,38 @@ class AdminTests(TestCase):
         row = ApplicationSettings.objects.first()
         self.assertEqual(self.client.get(self.url('applicationsettings', 'add')).status_code, 403)
         self.assertEqual(self.client.post(self.url('applicationsettings', 'delete', row.pk), {'post': 'yes'}).status_code, 403)
+
+
+class AfterTheLiveTestTests(TestCase):
+    """Migration 0008: no rules link or rules promise, and the new "How did you find us?"."""
+
+    def test_how_did_you_find_us_has_the_new_choices_in_both_communities(self):
+        from applications.models import Question
+        for community in ('vicegamers', 'vicecreators'):
+            question = Question.objects.get(community=community, key='found_us')
+            self.assertEqual([option['label'] for option in question.options], [
+                'Current Member', 'Social Media', 'Reddit', 'Discord List Site', 'Online Search',
+                'A.I. Suggestion', 'Other',
+            ])
+            self.assertGreater(question.version, 1, 'an open form asks the applicant to look again')
+            # "Which member referred you?" still follows "Current Member".
+            referred = Question.objects.get(community=community, key='referred_by')
+            self.assertEqual(referred.show_if, {'question': 'found_us', 'op': 'equals', 'value': 'member'})
+            self.assertIn('member', [option['value'] for option in question.options])
+
+    def test_the_forms_still_check_out(self):
+        from applications.models import FlagRule, Question, check_form
+        for community in ('vicegamers', 'vicecreators'):
+            questions = list(Question.objects.filter(community=community))
+            rules = FlagRule.objects.filter(community=community, active=True)
+            for question in questions:
+                check_form(questions, rules, checking=question)
+
+    def test_the_consent_box_no_longer_mentions_rules(self):
+        from applications.models import Question
+        for question in Question.objects.filter(key='consent'):
+            self.assertEqual(question.label, 'I understand my answers are visible to current members and kept on file.')
+            self.assertGreater(question.version, 1)
+
+    def test_there_is_no_rules_link(self):
+        self.assertFalse(hasattr(ApplicationSettings, 'rules_url'))

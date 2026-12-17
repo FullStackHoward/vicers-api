@@ -30,7 +30,7 @@ CREATOR = {
     'looking_for': ['feedback'],
     'timezone': 'Europe/London',
     'age_ok': 'yes',
-    'found_us': 'pixelwave',
+    'found_us': 'reddit',
     'consent': True,
 }
 
