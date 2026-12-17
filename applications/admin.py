@@ -15,8 +15,7 @@ class ApplicationSettingsAdmin(admin.ModelAdmin):
         ('Links', {'fields': ['apply_url', 'rules_url', 'discord_url']}),
         ('Discord channels', {
             'description': 'In Discord, turn on Developer Mode, right-click the channel, Copy Channel ID.',
-            'fields': ['waiting_room_channel_id', 'apply_channel_id', 'forum_channel_id', 'staff_log_channel_id',
-                       'chat_channel_id'],
+            'fields': ['waiting_room_channel_id', 'apply_channel_id', 'forum_channel_id'],
         }),
         ('Discord roles', {
             'description': 'In Discord, open Server Settings, Roles, right-click the role, Copy Role ID.',

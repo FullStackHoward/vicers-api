@@ -68,11 +68,11 @@ class SettingsTests(TestCase):
 
     def fill(self):
         self.row.rules_url = self.row.discord_url = 'https://example.com/'
-        self.row.apply_channel_id = self.row.staff_log_channel_id = self.row.verified_role_id = CHANNEL
+        self.row.apply_channel_id = self.row.verified_role_id = CHANNEL
 
     def test_switches_need_their_settings_first(self):
         self.row.intake_open = self.row.reminders_on = self.row.kicks_on = True
-        self.assertEqual(self.errors(), {'intake_open', 'reminders_on', 'kicks_on'})
+        self.assertEqual(self.errors(), {'intake_open', 'reminders_on'})
         self.fill()
         self.assertEqual(self.errors(), set())
 

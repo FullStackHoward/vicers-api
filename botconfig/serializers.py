@@ -26,7 +26,7 @@ class ApplicationSettingsSerializer(serializers.ModelSerializer):
         fields = [
             'accepting', 'reminders_on', 'kicks_on', 'opened_at',
             'apply_url', 'rules_url', 'discord_url',
-            'waiting_room_channel_id', 'apply_channel_id', 'forum_channel_id', 'staff_log_channel_id',
-            'chat_channel_id', 'verified_role_id', 'staff_role_ids',
+            'waiting_room_channel_id', 'apply_channel_id', 'forum_channel_id',
+            'verified_role_id', 'staff_role_ids',
             'reminder_hours', 'kick_hours', 'staff_reminder_hours', 'post_removal_days', 'updated_at',
         ]
