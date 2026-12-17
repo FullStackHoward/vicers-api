@@ -11,7 +11,7 @@ from django.utils import timezone
 from arcade import discord_api, play
 from arcade.models import ArcadeAppearance, ArcadeEvent, DailyBoard, EventType, PlaySession, Score, SeasonStatus
 from arcade.tests.factories import eastern, make_game, make_score, make_season
-from arcade.tests.test_play import ARCADE_ENV, GUILD
+from arcade.tests.test_play import ARCADE_ENV, GUILD, GUILD_INFO
 
 BOT_SECRET = ARCADE_ENV['BOT_API_SECRET']
 
@@ -20,13 +20,26 @@ def bot_headers():
     return {'HTTP_X_BOT_SECRET': BOT_SECRET}
 
 
+VERIFIED_ROLE = '300000000000000001'
+
+
 class ApiMixin:
     def setUp(self):
         super().setUp()
         patcher = mock.patch.dict(os.environ, ARCADE_ENV)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Asked only for someone without the verified role; never a real call in tests.
+        guild = mock.patch.object(discord_api, 'get_guild', return_value=GUILD_INFO)
+        guild.start()
+        self.addCleanup(guild.stop)
+        play.forget_guild_facts()
+        self.addCleanup(play.forget_guild_facts)
         self.game = make_game()
+
+    def require_verified_role(self):
+        from applications.models import ApplicationSettings
+        ApplicationSettings.objects.filter(community='vicegamers').update(verified_role_id=VERIFIED_ROLE)
 
     def identity(self, user='player', name='Player'):
         return {'HTTP_X_ARCADE_IDENTITY': play.sign_identity(user, name)}
@@ -111,14 +124,22 @@ class TokenExchangeTests(ApiMixin, TestCase):
         self.assertNotIn('discord.vicers.net', response.json()['detail'])
 
     def test_someone_not_yet_accepted_is_told_to_check_their_application(self):
-        from applications.models import ApplicationSettings
-        ApplicationSettings.objects.filter(community='vicegamers').update(verified_role_id='300000000000000001')
+        self.require_verified_role()
         response, _ = self.sign_in(member={'user': {'id': '555'}, 'pending': False, 'roles': []})
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()['error'], 'not_verified')
-        self.assertIn('once staff accept your Vice Gamers application', response.json()['detail'])
-        self.assertIn('https://vicegamers.com/apply/', response.json()['detail'])
+        detail = response.json()['detail']
+        self.assertIn('accepted Vice Gamers members', detail)
+        self.assertIn('check on your application at https://vicegamers.com/apply/', detail)
+        self.assertIn('If a member referred you, ask in the Vice Gamers waiting room', detail)
+
+    def test_a_verified_member_signs_in_once_the_role_is_required(self):
+        self.require_verified_role()
+        response, _ = self.sign_in(member={'user': {'id': '555'}, 'pending': False, 'roles': [VERIFIED_ROLE]})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(play.read_identity(response.json()['identity']), ('555', 'Howard'))
 
     def test_a_redirect_that_is_not_the_arcade_is_refused_before_discord_is_called(self):
         response, exchanged = self.sign_in({'code': 'abc', 'redirect_uri': 'https://evil.example/'})
@@ -175,9 +196,14 @@ class GateEndpointTests(ApiMixin, TestCase):
         self.assertNotIn('discord.vicers.net', response.json()['detail'])
         self.assertEqual(PlaySession.objects.count(), 0)
 
+    def test_a_verified_member_starts_a_run_once_the_role_is_required(self):
+        self.require_verified_role()
+        response = self.post_session(member={'user': {'id': 'player'}, 'pending': False, 'roles': [VERIFIED_ROLE]})
+
+        self.assertEqual(response.status_code, 201)
+
     def test_someone_not_yet_accepted_cannot_start_a_run(self):
-        from applications.models import ApplicationSettings
-        ApplicationSettings.objects.filter(community='vicegamers').update(verified_role_id='300000000000000001')
+        self.require_verified_role()
         response = self.post_session(member={'user': {'id': 'player'}, 'pending': False, 'roles': []})
 
         self.assertEqual(response.status_code, 403)

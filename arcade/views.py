@@ -59,8 +59,9 @@ from .permissions import ArcadeIdentity, IsBot, require_player
 GATE_COPY = {
     'wrong_guild': 'Vice Arcade is for Vice Gamers members. Apply at https://vicegamers.com/apply/.',
     'member_pending': 'Finish joining Vice Gamers in Discord first, then sign in again.',
-    'not_verified': 'Vice Arcade opens once staff accept your Vice Gamers application. '
-                    'Check on it at https://vicegamers.com/apply/.',
+    'not_verified': 'Vice Arcade is for accepted Vice Gamers members. If you have applied, check on '
+                    'your application at https://vicegamers.com/apply/. If a member referred you, ask '
+                    'in the Vice Gamers waiting room.',
 }
 
 

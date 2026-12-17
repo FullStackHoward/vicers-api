@@ -10,10 +10,10 @@ Identity never comes from the client. The access token is exchanged for a real
 user id through Discord, and the user id the browser sends is ignored.
 """
 
-import secrets
-from datetime import timedelta
-
 import logging
+import secrets
+import time
+from datetime import timedelta
 
 from django.core import signing
 from django.db import transaction
@@ -136,6 +136,51 @@ def read_session_token(token):
 
 logger = logging.getLogger(__name__)
 
+# Discord permission bits that mark someone who runs the server.
+ADMINISTRATOR = 0x8
+MANAGE_GUILD = 0x20
+GUILD_FACTS_SECONDS = 10 * 60
+_guild_facts = {'guild': None, 'owner': '', 'managers': frozenset(), 'fetched': 0.0}
+_warned_no_role = False
+
+
+def forget_guild_facts():
+    """For tests, and after a change in Discord that should count at once."""
+    global _warned_no_role
+    _guild_facts.update(guild=None, owner='', managers=frozenset(), fetched=0.0)
+    _warned_no_role = False
+
+
+def guild_facts(guild_id):
+    """
+    The server's owner and the roles that can run it (Administrator or Manage Server),
+    remembered for a few minutes. DiscordUnavailable is left to the caller, which fails
+    closed.
+    """
+    if _guild_facts['guild'] == guild_id and time.monotonic() - _guild_facts['fetched'] < GUILD_FACTS_SECONDS:
+        return _guild_facts
+
+    guild = discord_api.get_guild(guild_id)
+    managers = set()
+    for role in guild.get('roles') or []:
+        try:
+            permissions = int(role.get('permissions') or 0)
+        except (TypeError, ValueError):
+            continue
+        if permissions & (ADMINISTRATOR | MANAGE_GUILD):
+            managers.add(str(role.get('id')))
+    _guild_facts.update(guild=guild_id, owner=str(guild.get('owner_id') or ''),
+                        managers=frozenset(managers), fetched=time.monotonic())
+    return _guild_facts
+
+
+def runs_the_server(discord_user_id, member_roles):
+    """The owner, or someone holding a role with Administrator or Manage Server."""
+    facts = guild_facts(conf.guild_id())
+    if facts['owner'] and facts['owner'] == str(discord_user_id):
+        return True
+    return bool(facts['managers'].intersection(str(role) for role in member_roles))
+
 
 def accepted_roles():
     """
@@ -156,9 +201,11 @@ def confirm_member(discord_user_id):
     The membership gate: the player has to be in Vice Gamers right now, and accepted.
 
     People now apply first and wait in the server's waiting room until staff accept
-    them, so being in the server is not enough: they also need the verified role (or a
-    staff role). Until the verified role is set in the application settings, membership
-    alone is the gate, as before.
+    them, so being in the server is not enough: they also need the verified role or a
+    staff role from the application settings. The owner and anyone whose role can run
+    the server pass too, since the bot never gives them the verified role. Until the
+    verified role is set in the application settings, membership alone is the gate, as
+    before.
 
     Asked of Discord at sign-in and again before every run, so somebody who has
     left cannot keep playing on an identity issued while they were still in.
@@ -180,10 +227,14 @@ def confirm_member(discord_user_id):
         raise GateRefused('member_pending')
 
     roles = accepted_roles()
+    member_roles = [str(role) for role in member.get('roles') or []]
     if not roles:
-        logger.warning('Arcade: the Vice Gamers verified role is not set in the application settings, '
-                       'so anyone in the server can play.')
-    elif not roles.intersection(member.get('roles') or []):
+        global _warned_no_role
+        if not _warned_no_role:
+            _warned_no_role = True
+            logger.warning('Arcade: the Vice Gamers verified role is not set in the application settings, '
+                           'so anyone in the server can play.')
+    elif not roles.intersection(member_roles) and not runs_the_server(discord_user_id, member_roles):
         raise GateRefused('not_verified')
 
     return {'guild_id': conf.guild_id(), 'channel_id': ''}
