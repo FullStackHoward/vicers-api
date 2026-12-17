@@ -161,6 +161,8 @@ class GateEndpointTests(ApiMixin, TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()['error'], 'wrong_guild')
+        self.assertIn('https://vicegamers.com/apply/', response.json()['detail'])
+        self.assertNotIn('discord.vicers.net', response.json()['detail'])
         self.assertEqual(PlaySession.objects.count(), 0)
 
     def test_a_member_still_on_the_rules_screen_is_told_to_finish_joining(self):
