@@ -66,7 +66,6 @@ class ApplicationSettings(models.Model):
     )
 
     apply_url = models.URLField('application page', max_length=300, blank=True, validators=[https_only])
-    rules_url = models.URLField('rules page', max_length=300, blank=True, validators=[https_only])
     discord_url = models.URLField(
         'Discord link',
         max_length=300,
@@ -158,7 +157,7 @@ class ApplicationSettings(models.Model):
     def clean(self):
         errors = {}
         if self.intake_open:
-            needed = ['apply_url', 'rules_url', 'discord_url', 'verified_role_id']
+            needed = ['apply_url', 'discord_url', 'verified_role_id']
             self._require(errors, 'intake_open', needed)
             if not self.active_questions().exists():
                 errors.setdefault('intake_open', []).append('There are no active questions yet.')

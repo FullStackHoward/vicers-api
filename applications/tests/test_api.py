@@ -62,7 +62,7 @@ class ApiCase(TestCase):
             self.addCleanup(patcher.stop)
         for community, role in VERIFIED.items():
             ApplicationSettings.objects.filter(community=community).update(
-                intake_open=True, rules_url='https://example.com/rules', discord_url=DISCORD_LINK,
+                intake_open=True, discord_url=DISCORD_LINK,
                 verified_role_id=role, staff_role_ids=STAFF)
 
     def guild_member(self, guild_id, discord_id, bot_token=None, timeout=None):

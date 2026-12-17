@@ -98,7 +98,7 @@ class ApplicationSectionTests(EnvMixin, TestCase):
         self.assertEqual(section['staff_role_ids'], ['111111111111111111', '222222222222222222'])
         self.assertEqual((section['reminder_hours'], section['kick_hours']), (8, 24))
         self.assertEqual(set(section), {
-            'accepting', 'reminders_on', 'kicks_on', 'opened_at', 'apply_url', 'rules_url', 'discord_url',
+            'accepting', 'reminders_on', 'kicks_on', 'opened_at', 'apply_url', 'discord_url',
             'waiting_room_channel_id', 'apply_channel_id', 'forum_channel_id',
             'verified_role_id', 'staff_role_ids', 'reminder_hours', 'kick_hours', 'staff_reminder_hours',
             'post_removal_days', 'updated_at'})

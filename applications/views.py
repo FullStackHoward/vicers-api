@@ -99,7 +99,6 @@ class FormView(ApplicationsView):
             'community': community,
             'accepting': accepting,
             'client_id': conf.public_client_id(),
-            'rules_url': settings.rules_url,
             'form_version': form_version(questions),
             'questions': [
                 {
