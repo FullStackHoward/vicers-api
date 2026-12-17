@@ -92,15 +92,16 @@ class ApplicationSectionTests(EnvMixin, TestCase):
         return self.client.get(URL, {'community': community}, **bot_headers()).json()['applications']
 
     def test_settings_are_returned_for_that_community_only(self):
-        section = self.section(forum_channel_id=CHANNEL, verified_role_id=CHANNEL,
+        section = self.section(forum_channel_id=CHANNEL, verified_role_id=CHANNEL, chat_channel_id=CHANNEL,
                                staff_role_ids='111111111111111111, 222222222222222222')
         self.assertEqual(section['forum_channel_id'], CHANNEL)
+        self.assertEqual(section['chat_channel_id'], CHANNEL)
         self.assertEqual(section['staff_role_ids'], ['111111111111111111', '222222222222222222'])
         self.assertEqual((section['reminder_hours'], section['kick_hours']), (8, 24))
         self.assertEqual(set(section), {
             'accepting', 'reminders_on', 'kicks_on', 'opened_at', 'apply_url', 'rules_url', 'discord_url',
             'waiting_room_channel_id', 'apply_channel_id', 'forum_channel_id', 'staff_log_channel_id',
-            'verified_role_id', 'staff_role_ids', 'reminder_hours', 'kick_hours', 'staff_reminder_hours',
+            'chat_channel_id', 'verified_role_id', 'staff_role_ids', 'reminder_hours', 'kick_hours', 'staff_reminder_hours',
             'post_removal_days', 'updated_at'})
         other = self.section('vicecreators')
         self.assertEqual((other['forum_channel_id'], other['staff_role_ids']), ('', []))
