@@ -85,6 +85,11 @@ class ApplicationSettings(models.Model):
         help_text='Only verified members and staff should see this forum.',
     )
     staff_log_channel_id = models.CharField(max_length=20, blank=True, validators=[snowflake])
+    chat_channel_id = models.CharField(
+        'main chat channel id', max_length=20, blank=True, validators=[snowflake],
+        help_text='Members\' main chat. The bot welcomes approved applicants here and says who was denied, '
+                  'with the reason if staff gave one. Blank means neither is posted.',
+    )
 
     verified_role_id = models.CharField(
         max_length=20, blank=True, validators=[snowflake],
