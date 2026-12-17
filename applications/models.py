@@ -99,11 +99,16 @@ class ApplicationSettings(models.Model):
     )
     reminder_hours = models.PositiveSmallIntegerField(
         default=8, validators=[MinValueValidator(1), MaxValueValidator(720)],
-        help_text='Hours after joining before the reminder.',
+        help_text='Hours before someone in the waiting room who has not applied is reminded. The count starts '
+                  'when they join, and starts again when they post in the waiting room or apply channel, when '
+                  'they lose the verified role, when an application of theirs closes, when applications open, '
+                  'when reminders are switched on, and when the bot has not been able to reach this site for '
+                  'over 30 minutes.',
     )
     kick_hours = models.PositiveSmallIntegerField(
         default=24, validators=[MinValueValidator(2), MaxValueValidator(720)],
-        help_text='Hours after joining before removal.',
+        help_text='Hours before they are removed, counted the same way. Never sooner than 16 hours after the '
+                  'reminder that warned them, so removal can come later than this.',
     )
     staff_reminder_hours = models.PositiveSmallIntegerField(
         default=24, validators=[MinValueValidator(1), MaxValueValidator(720)],
