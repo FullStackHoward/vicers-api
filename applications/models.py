@@ -419,6 +419,9 @@ class Application(models.Model):
     answers = models.JSONField(default=list, help_text='Written by answers.snapshot().')
     flags = models.JSONField(default=list, help_text='Shown on the post, which members can read.')
     staff_flags = models.JSONField(default=list, help_text='For the staff log only. Never put these on the post.')
+    first_touch = models.JSONField(
+        default=dict, blank=True, help_text='Where they first came from. Written by first_touch.clean_first_touch().',
+    )
 
     created_at = models.DateTimeField('submitted at', auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -492,6 +495,7 @@ class Application(models.Model):
         self.answers = []
         self.flags = []
         self.staff_flags = []
+        self.first_touch = {}
         self.discord_username = ''
         self.decision_reason = ''
         self.staff_note = ''
@@ -499,7 +503,7 @@ class Application(models.Model):
         self.erased_at = self.erased_at or timezone.now()
         # Only these, so a decision recorded since this row was loaded is not undone.
         self.save(update_fields=[
-            'answers', 'flags', 'staff_flags', 'discord_username', 'decision_reason', 'staff_note',
+            'answers', 'flags', 'staff_flags', 'first_touch', 'discord_username', 'decision_reason', 'staff_note',
             'vote_snapshot', 'erased_at', 'updated_at',
         ])
 

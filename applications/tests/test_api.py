@@ -365,6 +365,29 @@ class ApplyTests(ApiCase):
         self.assertIn('under_25', [f['key'] for f in row.flags])
         self.assertIsNone(row.joined_at)
 
+    def test_keeps_where_they_came_from_for_staff_only(self):
+        touch = {'source': 'ChatGPT.com', 'medium': 'x<b>', 'campaign': '', 'referrer': None, 'page': '/secret'}
+        response = self.send(ANSWERS, first_touch=touch)
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(Application.objects.get().first_touch, {'source': 'chatgpt.com', 'medium': 'xb'})
+        self.assertNotIn('chatgpt', response.content.decode())
+
+    def test_a_bad_source_never_stops_an_application(self):
+        bad = [None, [], 'a', 1, {'source': ['a']}, {'source': {}}, {'campaign': 'me@example.com'}, {'medium': '\x00'}]
+        for number, touch in enumerate(bad):
+            with self.subTest(touch=touch):
+                person = str(555555555555555550 + number)
+                version = form_version(ApplicationSettings.for_community('vicegamers').active_questions())
+                response = self.post('vicegamers/apply', {
+                    'form_version': version, 'answers': ANSWERS, 'first_touch': touch,
+                }, **self.headers(person))
+                self.assertEqual(response.status_code, 201, response.content)
+                self.assertEqual(Application.objects.get(discord_id=person).first_touch, {})
+
+    def test_a_source_label_stays_short(self):
+        self.send(ANSWERS, first_touch={'source': 'a' * 500})
+        self.assertEqual(Application.objects.get().first_touch, {'source': 'a' * 60})
+
     def test_says_which_answers_need_fixing_and_keeps_nothing(self):
         response = self.apply(consent=False, timezone='Mars/Base')
         self.refused(response, 400, 'answers_need_fixing')

@@ -26,6 +26,7 @@ from vicers.parsers import LimitedJSONParser
 
 from . import conf, identity
 from .answers import CleanTextField, clean_answers, form_version, snapshot
+from .first_touch import clean_first_touch
 from .flags import flags_for
 from .models import MAX_ANSWER_LENGTH, Application, ApplicationSettings, ApplicationStatus
 from .standing import standing
@@ -249,6 +250,7 @@ class ApplyView(ApplicationsView):
                     answers=snapshot(questions, values),
                     flags=flags,
                     staff_flags=staff_flags,
+                    first_touch=clean_first_touch(body.get('first_touch')),
                 )
         except IntegrityError:
             # Sent twice at once. The database let one through.

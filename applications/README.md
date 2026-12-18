@@ -31,7 +31,7 @@ Discord Developer Portal, exactly as written, trailing slash included.
 | GET | `<community>/form/` | Public. Whether applications are open, the client id, and the questions if open. |
 | POST | `sign-in/` | `{code, redirect_uri}`. Returns `identity`, good for two hours, and the account. |
 | GET | `<community>/status/` | Where this person stands. |
-| POST | `<community>/apply/` | `{form_version, answers: {key: value}}`. Returns the same as `status/`. |
+| POST | `<community>/apply/` | `{form_version, answers: {key: value}, first_touch?}`. Returns the same as `status/`. |
 | POST | `<community>/answer/` | `{question: id, answer}`. Answers what staff asked. Returns the same as `status/`. |
 | POST | `<community>/withdraw/` | Closes the open application. Returns the same as `status/`. |
 
@@ -42,6 +42,10 @@ Errors are `{"error": code, "detail": sentence}`. The sentence is written for th
 applicant. A 401 means sign in again. `answers_need_fixing` adds `fields`, a message per
 question key. `form_changed` means staff edited the questions meanwhile: load the form
 again, keep what was typed, and send the new `form_version`. The page must include a hidden `leave_blank` field and send it as it is.
+
+`first_touch` is `{source, medium, campaign, referrer}`, the labels js/first-touch.js kept
+from someone's first visit to the site. Only staff see it, in admin. It is cleaned by
+`first_touch.py`, and a bad one is dropped without refusing the application.
 
 In a `status/` response:
 
