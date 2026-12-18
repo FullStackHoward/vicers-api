@@ -1,20 +1,28 @@
 """
-The database backup the deploy takes before migrating.
+The database backup the deploy takes before migrating, and the hourly events sync.
 
 What matters most: a backup that did not work stops the deploy and costs no
 older backup, the password never appears in the arguments, and nobody else on
-the server can read the file.
+the server can read the file. And a sync that Discord did not answer costs no
+saved events.
 """
 
 import subprocess
 import tempfile
+from datetime import timedelta
+from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest import mock
 
+import aiohttp
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
+
+from community.management.commands.sync_discord_events import GUILD_COMMUNITY_MAP
+from community.models import Community, Event
 
 MODULE = 'community.management.commands.backup_database'
 PASSWORD = 'not-a-real-password'
@@ -194,3 +202,85 @@ class BackupDatabaseTests(SimpleTestCase):
         with self.assertRaisesMessage(CommandError, 'chmod 700'):
             self.backup()
         self.run_mock.assert_not_called()
+
+
+class SyncDiscordEventsTests(TestCase):
+    GAMERS, CREATORS = Community.VICE_GAMERS, Community.VICE_CREATORS
+
+    def setUp(self):
+        # What Discord says for each community: a list of events, a status code
+        # that is not 200, or an exception.
+        self.discord = {self.GAMERS: [], self.CREATORS: []}
+        patcher = mock.patch('aiohttp.ClientSession.get', self.get)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.start = timezone.now() + timedelta(days=3)
+        for pk, community in (('11', self.GAMERS), ('22', self.CREATORS)):
+            Event.objects.create(title=f'Saved {pk}', discord_event_id=pk,
+                                 community=community, start_time=self.start)
+
+    def get(self, url, **kwargs):
+        [answer] = [self.discord[community] for guild, community in GUILD_COMMUNITY_MAP.items()
+                    if f'/guilds/{guild}/' in url]
+        manager = mock.MagicMock()
+        if isinstance(answer, Exception):
+            manager.__aenter__.side_effect = answer
+        else:
+            ok = isinstance(answer, list)
+            manager.__aenter__.return_value = mock.Mock(
+                status=200 if ok else answer,
+                json=mock.AsyncMock(return_value=answer),
+                text=mock.AsyncMock(return_value='401: Unauthorized'),
+            )
+        return manager
+
+    def event(self, pk, **fields):
+        return {'id': pk, 'name': f'Event {pk}', 'description': 'Come along',
+                'scheduled_start_time': self.start.isoformat(),
+                'scheduled_end_time': None, **fields}
+
+    def sync(self):
+        out = StringIO()
+        with redirect_stdout(out):
+            call_command('sync_discord_events', stdout=out)
+        return out.getvalue()
+
+    def titles(self, community):
+        return list(Event.objects.filter(community=community).values_list('title', flat=True))
+
+    def test_a_failed_request_keeps_the_saved_events(self):
+        failures = (401, 429, 503, aiohttp.ClientConnectionError('down'), TimeoutError())
+        for failure in failures:
+            with self.subTest(failure=failure):
+                self.discord = {self.GAMERS: failure, self.CREATORS: failure}
+                with self.assertRaisesMessage(CommandError, 'vicegamers, vicecreators'):
+                    self.sync()
+                self.assertEqual(self.titles(self.GAMERS), ['Saved 11'])
+                self.assertEqual(self.titles(self.CREATORS), ['Saved 22'])
+
+    def test_a_failure_says_why(self):
+        self.discord[self.GAMERS] = 401
+        out = StringIO()
+        with redirect_stdout(out), self.assertRaises(CommandError):
+            call_command('sync_discord_events')
+        self.assertIn('401: Unauthorized', out.getvalue())
+
+    def test_one_failed_community_does_not_stop_the_other(self):
+        self.discord = {self.GAMERS: aiohttp.ClientConnectionError('down'),
+                        self.CREATORS: [self.event('33')]}
+        with self.assertRaisesMessage(CommandError, 'failed for: vicegamers'):
+            self.sync()
+        self.assertEqual(self.titles(self.GAMERS), ['Saved 11'])
+        self.assertEqual(self.titles(self.CREATORS), ['Event 33'])
+
+    def test_an_empty_answer_removes_the_saved_events(self):
+        self.discord[self.CREATORS] = [self.event('22')]
+        self.assertIn('sync complete', self.sync())
+        self.assertEqual(self.titles(self.GAMERS), [])
+        self.assertEqual(self.titles(self.CREATORS), ['Event 22'])
+
+    def test_takes_an_event_without_a_description(self):
+        self.discord[self.GAMERS] = [self.event('44', description=None)]
+        self.sync()
+        self.assertEqual(Event.objects.get(discord_event_id='44').description, '')
