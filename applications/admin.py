@@ -80,10 +80,10 @@ class ApplicationAdmin(admin.ModelAdmin):
     actions = ['close_never_joined', 'erase_answers']
     fields = [
         'community', 'discord_username', 'discord_id', 'status', 'answer_list', 'flag_list', 'staff_flag_list',
-        'question_list', 'created_at', 'joined_at', 'closed_at', 'decided_by', 'decision_reason', 'staff_note',
+        'question_list', 'came_from', 'created_at', 'joined_at', 'closed_at', 'decided_by', 'decision_reason', 'staff_note',
         'vote_snapshot', 'thread_id', 'thread_posted_at', 'post_removed_at', 'erased_at',
     ]
-    readonly_fields = ['answer_list', 'flag_list', 'staff_flag_list', 'question_list']
+    readonly_fields = ['answer_list', 'flag_list', 'staff_flag_list', 'question_list', 'came_from']
 
     def has_add_permission(self, request):
         return False
@@ -106,6 +106,10 @@ class ApplicationAdmin(admin.ModelAdmin):
     def question_list(self, obj):
         return format_html_join('', '<p><strong>{}</strong><br>{}</p>',
                                 ((q.text, q.answer or 'Not answered.') for q in obj.questions.all())) or '-'
+
+    @admin.display(description='First came from')
+    def came_from(self, obj):
+        return ', '.join(f'{key}: {label}' for key, label in obj.first_touch.items()) or '-'
 
     @admin.display(description='Flags')
     def flag_list(self, obj):

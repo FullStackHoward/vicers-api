@@ -247,7 +247,7 @@ class ApplicationTests(TestCase):
     def test_erase_keeps_only_the_outcome(self):
         row = application(
             status='denied', discord_username='someone', answers=[{'key': 'a'}], flags=[{'key': 'b'}],
-            staff_flags=[{'key': 'c'}], decision_reason='reason', staff_note='note', vote_snapshot={'yes': 1},
+            staff_flags=[{'key': 'c'}], first_touch={'source': 'chatgpt.com'}, decision_reason='reason', staff_note='note', vote_snapshot={'yes': 1},
             decided_by=CHANNEL,
         )
         closed_at = row.closed_at
@@ -256,6 +256,7 @@ class ApplicationTests(TestCase):
         self.assertEqual((row.discord_id, row.status, row.closed_at), (PERSON, 'denied', closed_at))
         self.assertEqual((row.answers, row.flags, row.staff_flags, row.vote_snapshot), ([], [], [], None))
         self.assertEqual((row.discord_username, row.decision_reason, row.staff_note), ('', '', ''))
+        self.assertEqual(row.first_touch, {})
         self.assertIsNotNone(row.erased_at)
 
     def test_erase_does_not_undo_a_newer_decision(self):
