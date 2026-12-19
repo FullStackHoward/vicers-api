@@ -7,6 +7,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.admin.models import LogEntry
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.forms import modelform_factory
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -65,6 +66,21 @@ class SettingsTests(TestCase):
         except ValidationError as error:
             return set(error.message_dict)
         return set()
+
+    def test_a_notice_is_tidied_and_kept_short(self):
+        self.row.notice = '  One.\r\nTwo.\x00 \n'
+        self.assertEqual(self.errors(), set())
+        self.assertEqual(self.row.notice, 'One.\nTwo.')
+        self.row.notice = ' \r\n '
+        self.assertEqual(self.errors(), set())
+        self.assertEqual(self.row.notice, '')
+        self.row.notice = 'a' * 501
+        self.assertIn('notice', self.admin_form().errors)
+        self.row.notice = 'a' * 500
+        self.assertNotIn('notice', self.admin_form().errors)
+
+    def admin_form(self):
+        return modelform_factory(ApplicationSettings, fields=['notice'])({'notice': self.row.notice}, instance=self.row)
 
     def fill(self):
         self.row.discord_url = 'https://example.com/'

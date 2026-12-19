@@ -65,6 +65,13 @@ class ApplicationSettings(models.Model):
                   'before this, so people already waiting get their full time.',
     )
 
+    notice = models.TextField(
+        max_length=500,
+        blank=True,
+        help_text='Shown in red at the top of the application page, above the form, to everyone who opens it. '
+                  'Plain text; line breaks are kept. Leave it empty to show nothing.',
+    )
+
     apply_url = models.URLField('application page', max_length=300, blank=True, validators=[https_only])
     discord_url = models.URLField(
         'Discord link',
@@ -155,6 +162,7 @@ class ApplicationSettings(models.Model):
         return {role for role in [self.verified_role_id, *self.staff_roles] if role}
 
     def clean(self):
+        self.notice = clean_text(self.notice)
         errors = {}
         if self.intake_open:
             needed = ['apply_url', 'discord_url', 'verified_role_id']
