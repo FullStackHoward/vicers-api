@@ -118,6 +118,17 @@ class FormTests(ApiCase):
         form = self.form()
         self.assertEqual((form['accepting'], form['questions']), (False, []))
 
+    def test_each_community_has_its_own_notice_even_while_closed(self):
+        self.assertEqual(self.form()['notice'], '')
+        ApplicationSettings.objects.filter(community='vicegamers').update(notice='Read <b>this</b>.', intake_open=False)
+        self.assertEqual(self.form()['notice'], 'Read <b>this</b>.')
+        self.assertEqual(self.form('vicecreators')['notice'], '')
+
+    def test_a_notice_does_not_interrupt_someone_typing(self):
+        before = self.form()['form_version']
+        ApplicationSettings.objects.update(notice='New')
+        self.assertEqual(self.form()['form_version'], before)
+
     def test_no_active_questions_counts_as_closed(self):
         Question.objects.update(active=False)
         self.assertFalse(self.form()['accepting'])

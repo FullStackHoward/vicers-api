@@ -101,6 +101,7 @@ class FormView(ApplicationsView):
             'accepting': accepting,
             'client_id': conf.public_client_id(),
             'turnstile_site_key': bot_check.site_key(),
+            'notice': settings.notice,
             'form_version': form_version(questions),
             'questions': [
                 {

@@ -12,6 +12,7 @@ class ApplicationSettingsAdmin(admin.ModelAdmin):
     fieldsets = [
         (None, {'fields': ['community']}),
         ('Switches', {'fields': ['intake_open', 'reminders_on', 'kicks_on', 'opened_at']}),
+        ('Application page', {'fields': ['notice']}),
         ('Links', {'fields': ['apply_url', 'discord_url']}),
         ('Discord channels', {
             'description': 'In Discord, turn on Developer Mode, right-click the channel, Copy Channel ID.',

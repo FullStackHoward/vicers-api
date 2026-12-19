@@ -34,7 +34,7 @@ Discord Developer Portal, exactly as written, trailing slash included.
 
 | Method | Path | What it does |
 |---|---|---|
-| GET | `<community>/form/` | Public. Whether applications are open, the client id, the bot check's `turnstile_site_key` (blank when off), and the questions if open. |
+| GET | `<community>/form/` | Public. Whether applications are open, the client id, the bot check's `turnstile_site_key` (blank when off), the `notice` staff wrote for the top of the page (blank for none, and sent even while closed), and the questions if open. |
 | POST | `sign-in/` | `{code, redirect_uri}`. Returns `identity`, good for two hours, and the account. |
 | GET | `<community>/status/` | Where this person stands. |
 | POST | `<community>/apply/` | `{form_version, answers: {key: value}, turnstile_token?, first_touch?}`. Returns the same as `status/`. |
