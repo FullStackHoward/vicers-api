@@ -18,7 +18,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
 
-from applications import identity, standing, throttles, views
+from applications import bot_check, identity, standing, throttles, views
 from applications.answers import form_version
 from applications.models import Application, ApplicationSettings, Question
 from arcade import discord_api
@@ -30,7 +30,8 @@ from .test_models import PERSON, SIGN_IN, application
 VERIFIED = {'vicegamers': '111111111111111111', 'vicecreators': '222222222222222222'}
 STAFF = '333333333333333333'
 DISCORD_LINK = 'https://discord.example/'
-ENV = {**SIGN_IN, 'DISCORD_BOT_TOKEN': 'bot-token', 'VG_GUILD_ID': '10', 'VC_GUILD_ID': '20'}
+ENV = {**SIGN_IN, 'DISCORD_BOT_TOKEN': 'bot-token', 'VG_GUILD_ID': '10', 'VC_GUILD_ID': '20',
+       'TURNSTILE_SITE_KEY': '', 'TURNSTILE_SECRET_KEY': ''}
 GUILDS = {'10': 'vicegamers', '20': 'vicecreators'}
 
 ANSWERS = {
@@ -348,6 +349,84 @@ class StatusTests(ApiCase):
             self.assertEqual(codes, [200, 200, 429])
             other = self.get('vicegamers/status', **self.headers('555555555555555555'))
             self.assertEqual(other.status_code, 200)
+
+
+class BotCheckTests(ApiCase):
+    KEYS = {'TURNSTILE_SITE_KEY': 'site-key', 'TURNSTILE_SECRET_KEY': 'turnstile-secret'}
+
+    def setUp(self):
+        super().setUp()
+        for patcher in (mock.patch.dict(os.environ, self.KEYS),
+                        mock.patch.object(bot_check.urllib.request, 'urlopen', side_effect=self.cloudflare)):
+            self.asked = patcher.start()
+            self.addCleanup(patcher.stop)
+        self.answer = {'success': True, 'error-codes': []}
+
+    def cloudflare(self, request, timeout=None):
+        self.sent = parse_qs(request.data.decode())
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return io.BytesIO(self.answer if isinstance(self.answer, bytes) else json.dumps(self.answer).encode())
+
+    def no(self, *codes):
+        return {'success': False, 'error-codes': list(codes)}
+
+    def test_a_confirmed_check_goes_through_in_both_communities(self):
+        for community in ['vicegamers', 'vicecreators']:
+            with self.subTest(community=community):
+                self.assertEqual(
+                    self.client.get(f'/api/applications/{community}/form/').json()['turnstile_site_key'], 'site-key')
+                self.refused(self.send({}, community), 400, 'answers_need_fixing')
+                self.asked.assert_not_called()
+        self.assertEqual(self.send(ANSWERS, turnstile_token='token').status_code, 201)
+        self.assertEqual(self.sent, {'secret': ['turnstile-secret'], 'response': ['token']})
+
+    def test_both_communities_refuse_without_it(self):
+        for community in ['vicegamers', 'vicecreators']:
+            with self.subTest(community=community), \
+                 mock.patch.object(views, 'clean_answers', return_value=({}, {})):
+                self.refused(self.send({}, community), 400, 'bot_check_failed')
+        self.assertEqual(Application.objects.count(), 0)
+
+    def test_a_missing_or_odd_token_is_refused_without_asking(self):
+        for token in [None, '', 1, ['a'], {}, 'a' * 2049]:
+            with self.subTest(token=str(token)[:10]):
+                self.refused(self.send(ANSWERS, turnstile_token=token), 400, 'bot_check_failed')
+        self.asked.assert_not_called()
+        self.lookups.assert_not_called()
+
+    def test_a_made_up_or_used_token_is_refused(self):
+        for code in ['invalid-input-response', 'timeout-or-duplicate']:
+            with self.subTest(code=code):
+                self.answer = self.no(code)
+                self.refused(self.send(ANSWERS, turnstile_token='token'), 400, 'bot_check_failed')
+        self.assertEqual(Application.objects.count(), 0)
+
+    def test_an_outage_or_wrong_secret_is_never_a_pass(self):
+        wrong_secret = urllib.error.HTTPError(
+            'u', 400, 'Bad Request', {}, io.BytesIO(json.dumps(self.no('invalid-input-secret')).encode()))
+        for answer in [wrong_secret, urllib.error.URLError('down'), TimeoutError(), http.client.IncompleteRead(b''),
+                       b'<html>', b'[]', self.no(), self.no('internal-error'), {}]:
+            with self.subTest(answer=str(answer)):
+                self.answer = answer
+                with self.assertLogs('applications.views', 'ERROR') as logs:
+                    self.refused(self.send(ANSWERS, turnstile_token='token'), 503, 'bot_check_unavailable')
+                self.assertNotIn('turnstile-secret', str(logs.output))
+        self.assertEqual(Application.objects.count(), 0)
+
+    def test_off_until_both_keys_are_set(self):
+        for number, name in enumerate(self.KEYS):
+            with self.subTest(blank=name), mock.patch.dict(os.environ, {name: ''}):
+                self.assertEqual(
+                    self.client.get('/api/applications/vicegamers/form/').json()['turnstile_site_key'], '')
+                person = self.headers(str(555555555555555550 + number))
+                version = form_version(ApplicationSettings.for_community('vicegamers').active_questions())
+                response = self.post('vicegamers/apply', {'form_version': version, 'answers': ANSWERS}, **person)
+                self.assertEqual(response.status_code, 201, response.content)
+        self.asked.assert_not_called()
+
+    def test_the_secret_never_reaches_the_page(self):
+        self.assertNotIn('turnstile-secret', self.client.get('/api/applications/vicegamers/form/').content.decode())
 
 
 class ApplyTests(ApiCase):
