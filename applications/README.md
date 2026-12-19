@@ -19,7 +19,13 @@ let anyone switch applications on until the first four are set.
 | `APPLICATIONS_SIGNING_KEY` | Secret. Signs the token that names an applicant. Any long random text used nowhere else. |
 | `APPLICATIONS_BOT_SECRET` | Secret. What Vice Verify Bot sends to prove itself. Any long random text used nowhere else, and the same in the bot's `.env`. |
 | `APPLICATIONS_REDIRECT_URIS` | Optional. Comma-separated pages sign-in may return to. Defaults to `/apply/` on both sites, with and without `www`. |
+| `TURNSTILE_SITE_KEY` | Optional. Public. Shows Cloudflare Turnstile, the bot check, on both application pages. |
+| `TURNSTILE_SECRET_KEY` | Optional. Secret. Confirms each check with Cloudflare. The check is off until both are set. |
 | `DISCORD_BOT_TOKEN`, `VG_GUILD_ID`, `VC_GUILD_ID` | Already present. Look up whether someone is in each server and which roles they have. |
+
+Both Turnstile keys come from one widget in the Cloudflare dashboard, in Managed mode, with
+the hostnames `vicegamers.com` and `vicecreators.com` (`www` is included). To switch the
+check off, blank either key and restart.
 
 Each redirect also has to be listed under OAuth2 > Redirects for the application in the
 Discord Developer Portal, exactly as written, trailing slash included.
@@ -28,10 +34,10 @@ Discord Developer Portal, exactly as written, trailing slash included.
 
 | Method | Path | What it does |
 |---|---|---|
-| GET | `<community>/form/` | Public. Whether applications are open, the client id, and the questions if open. |
+| GET | `<community>/form/` | Public. Whether applications are open, the client id, the bot check's `turnstile_site_key` (blank when off), and the questions if open. |
 | POST | `sign-in/` | `{code, redirect_uri}`. Returns `identity`, good for two hours, and the account. |
 | GET | `<community>/status/` | Where this person stands. |
-| POST | `<community>/apply/` | `{form_version, answers: {key: value}, first_touch?}`. Returns the same as `status/`. |
+| POST | `<community>/apply/` | `{form_version, answers: {key: value}, turnstile_token?, first_touch?}`. Returns the same as `status/`. |
 | POST | `<community>/answer/` | `{question: id, answer}`. Answers what staff asked. Returns the same as `status/`. |
 | POST | `<community>/withdraw/` | Closes the open application. Returns the same as `status/`. |
 
@@ -41,7 +47,10 @@ Discord Developer Portal, exactly as written, trailing slash included.
 Errors are `{"error": code, "detail": sentence}`. The sentence is written for the
 applicant. A 401 means sign in again. `answers_need_fixing` adds `fields`, a message per
 question key. `form_changed` means staff edited the questions meanwhile: load the form
-again, keep what was typed, and send the new `form_version`. The page must include a hidden `leave_blank` field and send it as it is.
+again, keep what was typed, and send the new `form_version`. While the bot
+check is on, `apply/` needs its `turnstile_token`: `bot_check_failed` means it was missing,
+used or too old, and `bot_check_unavailable` that Cloudflare could not be asked. A token
+works once, so get a new one after any refusal. The page must include a hidden `leave_blank` field and send it as it is.
 
 `first_touch` is `{source, medium, campaign, referrer}`, the labels js/first-touch.js kept
 from someone's first visit to the site. Only staff see it, in admin. It is cleaned by

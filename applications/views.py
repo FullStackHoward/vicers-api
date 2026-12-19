@@ -24,7 +24,7 @@ from arcade.views import avatar_url
 from community.models import Community
 from vicers.parsers import LimitedJSONParser
 
-from . import conf, identity
+from . import bot_check, conf, identity
 from .answers import CleanTextField, clean_answers, form_version, snapshot
 from .first_touch import clean_first_touch
 from .flags import flags_for
@@ -100,6 +100,7 @@ class FormView(ApplicationsView):
             'community': community,
             'accepting': accepting,
             'client_id': conf.public_client_id(),
+            'turnstile_site_key': bot_check.site_key(),
             'form_version': form_version(questions),
             'questions': [
                 {
@@ -234,6 +235,9 @@ class ApplyView(ApplicationsView):
         if mine.filter(created_at__gt=timezone.now() - timedelta(days=1)).count() >= DAILY_LIMIT:
             raise Refused(429, 'daily_limit', 'You have applied several times today. Please try again tomorrow.')
 
+        # After everything that can be refused without it, because a token works only once.
+        check_for_bots(body.get('turnstile_token'))
+
         current = standing(community, person.discord_id, fresh=True)
         if current.accepted:
             raise Refused(409, 'already_accepted', 'You are already accepted, so there is no need to apply.')
@@ -257,6 +261,21 @@ class ApplyView(ApplicationsView):
             raise already_open()
 
         return Response(describe(person, replace(current, application=application)), status=status.HTTP_201_CREATED)
+
+
+def check_for_bots(token):
+    if not bot_check.is_on():
+        return
+    try:
+        passed = bot_check.passed(token)
+    except bot_check.Unavailable as error:
+        logger.error('Applications: the bot check could not be confirmed: %s', error)
+        raise Refused(503, 'bot_check_unavailable',
+                      'We could not confirm the bot check just now. Please try again in a minute.')
+    if not passed:
+        raise Refused(400, 'bot_check_failed',
+                      'The bot check did not go through. Wait for it to finish, then send again. '
+                      'If you do not see one, reload the page.')
 
 
 def already_open():

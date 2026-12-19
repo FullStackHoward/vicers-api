@@ -66,6 +66,15 @@ def bot_secret():
     return _optional('APPLICATIONS_BOT_SECRET')
 
 
+def turnstile_site_key():
+    """Public: the page shows the bot check with it. Off unless the secret is set too."""
+    return _optional('TURNSTILE_SITE_KEY')
+
+
+def turnstile_secret_key():
+    return _optional('TURNSTILE_SECRET_KEY')
+
+
 def guild_id(community):
     return _required(GUILD_ID_NAMES[community])
 
